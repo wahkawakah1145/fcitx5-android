@@ -133,7 +133,7 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
 
         // Always ensure QuickKeyboardSizeAction is available in Status Area
         val extraEntries = mutableListOf<StatusAreaEntry>()
-        if (configurableEntries.none { (it as? StatusAreaEntry.ActionEntry)?.action?.id == "quick_keyboard_size" }) {
+        if (configurableEntries.none { (it as? StatusAreaEntry.ActionEntry)?.buttonAction?.id == "quick_keyboard_size" }) {
             ButtonAction.fromId("quick_keyboard_size")?.let { quickSizeAction ->
                 extraEntries += StatusAreaEntry.ActionEntry(
                     quickSizeAction,
