@@ -5,6 +5,8 @@
 
 package org.fcitx.fcitx5.android.input
 
+import androidx.lifecycle.lifecycleScope
+
 import android.annotation.SuppressLint
 import android.content.res.Configuration
 import android.graphics.Bitmap
