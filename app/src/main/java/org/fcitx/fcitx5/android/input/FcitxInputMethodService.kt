@@ -77,6 +77,7 @@ import org.fcitx.fcitx5.android.daemon.FcitxConnection
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
 import org.fcitx.fcitx5.android.data.InputFeedbacks
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.data.stats.TypingStatsManager
 import org.fcitx.fcitx5.android.input.candidates.floating.FloatingCandidatesMode
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceProvider
@@ -760,18 +761,56 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             sendDownUpKeyEvents(keyCode)
             return
         }
+        val hasSelection = !ic.getSelectedText(0).isNullOrEmpty()
         when (keyCode) {
-            KeyEvent.KEYCODE_DPAD_LEFT,
-            KeyEvent.KEYCODE_DPAD_RIGHT,
-            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                // Prevent Android focusSearch from leaving the EditText when already at start (index 0)
+                if (!hasSelection) {
+                    val before = ic.getTextBeforeCursor(1, 0)
+                    if (before != null && before.isEmpty()) return
+                }
+                sendDownUpKeyEvents(keyCode)
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (!hasSelection) {
+                    val after = ic.getTextAfterCursor(1, 0)
+                    if (after != null && after.isEmpty()) return
+                }
+                sendDownUpKeyEvents(keyCode)
+            }
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                if (!hasSelection) {
+                    val before = ic.getTextBeforeCursor(1, 0)
+                    if (before != null && before.isEmpty()) return
+                }
+                sendDownUpKeyEvents(keyCode)
+            }
             KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (!hasSelection) {
+                    val after = ic.getTextAfterCursor(1, 0)
+                    if (after != null && after.isEmpty()) return
+                }
                 sendDownUpKeyEvents(keyCode)
             }
         }
     }
 
+    private fun isPasswordInputField(): Boolean {
+        val inputType = currentInputEditorInfo?.inputType ?: return false
+        val cls = inputType and InputType.TYPE_MASK_CLASS
+        val variation = inputType and InputType.TYPE_MASK_VARIATION
+        return (cls == InputType.TYPE_CLASS_TEXT && (
+            variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            )) || (cls == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+    }
+
     fun commitText(text: String, cursor: Int = -1) {
         val ic = currentInputConnection ?: return
+        if (!isPasswordInputField()) {
+            TypingStatsManager.recordCommit(text)
+        }
         // when composing text equals commit content, finish composing text as-is
         if (composing.isNotEmpty() && composingText.toString() == text) {
             val c = if (cursor == -1) text.length else cursor

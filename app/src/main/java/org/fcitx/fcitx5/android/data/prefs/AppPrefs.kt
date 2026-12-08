@@ -347,6 +347,23 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             false
         )
 
+        val candidateBarHeight = int(
+            R.string.candidate_bar_height,
+            "candidate_bar_height",
+            40,
+            28,
+            72,
+            "dp"
+        )
+        val candidateBarFontSize = int(
+            R.string.candidate_bar_font_size,
+            "candidate_bar_font_size",
+            20,
+            12,
+            36,
+            "sp"
+        )
+
         val horizontalCandidateStyle = enumList(
             R.string.horizontal_candidate_style,
             "horizontal_candidate_style",

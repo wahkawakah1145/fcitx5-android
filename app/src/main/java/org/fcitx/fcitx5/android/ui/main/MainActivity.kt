@@ -9,7 +9,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
+import kotlin.math.abs
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
@@ -27,6 +31,7 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.databinding.ActivityMainBinding
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
+import org.fcitx.fcitx5.android.ui.main.settings.theme.AppUiThemeHelper
 import org.fcitx.fcitx5.android.ui.setup.SetupActivity
 import org.fcitx.fcitx5.android.utils.navigateWithAnim
 import org.fcitx.fcitx5.android.utils.parcelable
@@ -40,11 +45,19 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var navController: NavController
     private lateinit var shareReceiveManager: ShareReceiveManager
+    private var navHostContainer: View? = null
+
+    private var swipeStartX = 0f
+    private var swipeStartY = 0f
+    private var swipeTracking = false
+    private var swipeDragging = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        AppUiThemeHelper.applyToActivity(this)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val binding = ActivityMainBinding.inflate(layoutInflater)
+        navHostContainer = binding.navHostFragment
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, windowInsets ->
             val statusBars = windowInsets.getInsets(WindowInsetsCompat.Type.statusBars())
             val navBars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars())
@@ -99,6 +112,56 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         processIntent(intent, null)
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (AppUiThemeHelper.swipeBackEnabled && ::navController.isInitialized) {
+            val canGoBack = navController.previousBackStackEntry != null ||
+                onBackPressedDispatcher.hasEnabledCallbacks()
+            if (canGoBack) {
+                val edgeSlop = dp(28).toFloat()
+                val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
+                val container = navHostContainer
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        swipeStartX = ev.rawX
+                        swipeStartY = ev.rawY
+                        swipeTracking = swipeStartX <= edgeSlop
+                        swipeDragging = false
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (swipeTracking) {
+                            val dx = ev.rawX - swipeStartX
+                            val dy = abs(ev.rawY - swipeStartY)
+                            if (!swipeDragging && dx > touchSlop && dx > dy * 1.5f) {
+                                swipeDragging = true
+                            }
+                            if (swipeDragging && container != null) {
+                                container.translationX = dx.coerceAtLeast(0f) * 0.45f
+                                return true
+                            }
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (swipeDragging && container != null) {
+                            val dx = ev.rawX - swipeStartX
+                            val triggerDistance = (container.width * 0.25f).coerceAtLeast(dp(72).toFloat())
+                            container.animate().translationX(0f).setDuration(150L).start()
+                            val shouldPop = ev.actionMasked == MotionEvent.ACTION_UP && dx >= triggerDistance
+                            swipeTracking = false
+                            swipeDragging = false
+                            if (shouldPop) {
+                                onBackPressedDispatcher.onBackPressed()
+                            }
+                            return true
+                        }
+                        swipeTracking = false
+                        swipeDragging = false
+                    }
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     override fun onSupportNavigateUp(): Boolean {

@@ -16,30 +16,47 @@ import java.util.zip.ZipInputStream
 
 object WebDavSyncManager {
 
-    suspend fun testConnection(config: WebDavConfig = WebDavPrefs.getConfig()): Result<WebDavClient.RemoteFileInfo?> {
+    data class UploadResult(
+        val fileName: String,
+        val timestamp: Long
+    )
+
+    suspend fun testConnection(
+        config: WebDavConfig = WebDavPrefs.getConfig()
+    ): Result<List<WebDavClient.RemoteBackupItem>> {
         if (!config.isConfigured) {
             return Result.failure(IllegalStateException(appContext.getString(R.string.webdav_not_configured)))
         }
         return runCatching {
             WebDavClient.testConnection(config).getOrThrow()
-            WebDavClient.statBackupFile(config).getOrNull()
+            WebDavClient.listBackupFiles(config).getOrDefault(emptyList())
         }
+    }
+
+    suspend fun listRemoteBackups(
+        config: WebDavConfig = WebDavPrefs.getConfig()
+    ): Result<List<WebDavClient.RemoteBackupItem>> {
+        if (!config.isConfigured) {
+            return Result.failure(IllegalStateException(appContext.getString(R.string.webdav_not_configured)))
+        }
+        return WebDavClient.listBackupFiles(config)
     }
 
     /**
      * Flush Fcitx5 in-memory state via [saveFcitx], export user data to a temporary zip,
-     * and upload it to the configured WebDAV server.
+     * and upload it as `<prefix>_<deviceName>_<yyyyMMdd-HHmmss>.zip`.
      */
     suspend fun uploadUserData(
         saveFcitx: suspend () -> Unit,
         config: WebDavConfig = WebDavPrefs.getConfig()
-    ): Result<Long> {
+    ): Result<UploadResult> {
         if (!config.isConfigured) {
             return Result.failure(IllegalStateException(appContext.getString(R.string.webdav_not_configured)))
         }
         return runCatching {
             saveFcitx()
             val timestamp = System.currentTimeMillis()
+            val fileName = config.generateBackupFileName(timestamp)
             val tempFile = File.createTempFile("webdav_export_", ".zip", appContext.cacheDir)
             try {
                 withContext(Dispatchers.IO) {
@@ -47,10 +64,11 @@ object WebDavSyncManager {
                         UserDataManager.export(out, timestamp).getOrThrow()
                     }
                 }
-                WebDavClient.uploadFile(config, tempFile).getOrThrow()
+                WebDavClient.uploadFileWithName(config, fileName, tempFile).getOrThrow()
                 WebDavPrefs.lastSyncTime = timestamp
                 WebDavPrefs.lastSyncDirection = WebDavPrefs.DIRECTION_UPLOAD
-                timestamp
+                WebDavPrefs.lastSyncFile = fileName
+                UploadResult(fileName = fileName, timestamp = timestamp)
             } finally {
                 tempFile.delete()
             }
@@ -58,11 +76,12 @@ object WebDavSyncManager {
     }
 
     /**
-     * Download the backup archive from WebDAV, validate it contains `metadata.json`,
-     * then safely stop Fcitx5 and import user data. Restarts Fcitx5 automatically if
-     * import fails after stopping the daemon.
+     * Download the selected backup archive [fileName] from WebDAV, validate it contains
+     * `metadata.json`, then safely stop Fcitx5 and import user data. Restarts Fcitx5
+     * automatically if import fails after stopping the daemon.
      */
     suspend fun downloadAndImportUserData(
+        fileName: String,
         config: WebDavConfig = WebDavPrefs.getConfig()
     ): Result<UserDataManager.Metadata> {
         if (!config.isConfigured) {
@@ -72,8 +91,7 @@ object WebDavSyncManager {
             val tempFile = File.createTempFile("webdav_import_", ".zip", appContext.cacheDir)
             var fcitxStopped = false
             try {
-                // Download and validate zip archive BEFORE stopping Fcitx5
-                WebDavClient.downloadFile(config, tempFile).getOrThrow()
+                WebDavClient.downloadFileByName(config, fileName, tempFile).getOrThrow()
                 val hasMetadata = withContext(Dispatchers.IO) {
                     var found = false
                     ZipInputStream(tempFile.inputStream().buffered()).use { zis ->
@@ -91,7 +109,6 @@ object WebDavSyncManager {
                     errorRuntime(R.string.exception_user_data_metadata)
                 }
 
-                // Stop Fcitx5 before overwriting local user data files
                 FcitxDaemon.stopFcitx()
                 fcitxStopped = true
                 val metadata = withContext(Dispatchers.IO) {
@@ -101,6 +118,7 @@ object WebDavSyncManager {
                 }
                 WebDavPrefs.lastSyncTime = System.currentTimeMillis()
                 WebDavPrefs.lastSyncDirection = WebDavPrefs.DIRECTION_DOWNLOAD
+                WebDavPrefs.lastSyncFile = fileName
                 metadata
             } catch (e: Exception) {
                 if (fcitxStopped) {

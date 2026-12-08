@@ -11,6 +11,8 @@ import android.graphics.drawable.GradientDrawable
 import androidx.core.text.buildSpannedString
 import androidx.core.text.color
 import org.fcitx.fcitx5.android.core.CandidateWord
+import android.util.TypedValue
+import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.AutoScaleTextView
 import org.fcitx.fcitx5.android.input.font.FontProviders
@@ -31,20 +33,35 @@ class CandidateItemUi(
     private val font: Typeface? = null
 ) : Ui {
 
+    private var appliedFontSizeSp = -1f
+
+    private fun resolveCandidateFontSizeSp(): Float {
+        val prefSize = AppPrefs.getInstance().keyboard.candidateBarFontSize.getValue()
+        return if (prefSize != 20) {
+            prefSize.toFloat()
+        } else {
+            FontProviders.getFontSize("cand_font", 20f)
+        }
+    }
+
     private val text = view(::AutoScaleTextView) {
         scaleMode = AutoScaleTextView.Mode.Proportional
-        // Use configured font size with fallback to default (20f)
-        val fontSize = org.fcitx.fcitx5.android.input.font.FontProviders.getFontSize(
-            "cand_font", 20f
-        )
-        textSize = fontSize
         isSingleLine = true
         gravity = gravityCenter
         setTextColor(theme.candidateTextColor)
     }
 
     init {
+        applyConfiguredFontSize()
         applyConfiguredTypeface()
+    }
+
+    fun applyConfiguredFontSize() {
+        val targetSp = resolveCandidateFontSizeSp()
+        if (appliedFontSizeSp != targetSp) {
+            appliedFontSizeSp = targetSp
+            text.setTextSize(TypedValue.COMPLEX_UNIT_SP, targetSp)
+        }
     }
 
     private val normalBackground = pressHighlightDrawable(theme.keyPressHighlightColor)

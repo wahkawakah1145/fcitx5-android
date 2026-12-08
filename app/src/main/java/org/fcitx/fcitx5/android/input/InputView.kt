@@ -751,7 +751,7 @@ class InputView(
         val kWidth = if (keyboardView.width > 0) keyboardView.width else resolveFloatingWidth()
         val kHeight = if (keyboardView.height > 0) keyboardView.height else {
             // Default components height estimate
-            resolveFloatingHeight() + dp(KawaiiBarComponent.HEIGHT) + keyboardBottomPaddingPx
+            resolveFloatingHeight() + dp(KawaiiBarComponent.currentHeightDp) + keyboardBottomPaddingPx
         }
         // Visual dimensions
         val handleThickness = dp(6)
@@ -825,7 +825,7 @@ class InputView(
         val keyboardHeight = if (keyboardView.height > 0) {
             keyboardView.height
         } else {
-            resolveFloatingHeight() + dp(KawaiiBarComponent.HEIGHT) + keyboardBottomPaddingPx
+            resolveFloatingHeight() + dp(KawaiiBarComponent.currentHeightDp) + keyboardBottomPaddingPx
         }
 
         val maxX = (containerWidth - keyboardWidth).coerceAtLeast(0)
@@ -1544,6 +1544,7 @@ class InputView(
         keyboardSidePaddingLandscape,
         keyboardBottomPadding,
         keyboardBottomPaddingLandscape,
+        keyboardPrefs.candidateBarHeight,
         textKeyboardLayoutProfile,
         keyboardPrefs.splitKeyboardEnabled,
         keyboardPrefs.splitKeyboardThreshold,
@@ -2864,7 +2865,7 @@ class InputView(
                 startOfParent()
                 endOfParent()
             })
-            add(kawaiiBar.view, lParams(matchParent, dp(KawaiiBarComponent.HEIGHT)) {
+            add(kawaiiBar.view, lParams(matchParent, dp(KawaiiBarComponent.currentHeightDp)) {
                 topOfParent()
                 centerHorizontally()
             })
@@ -3115,6 +3116,12 @@ class InputView(
             else -> keyboardHeightPx
         }
         windowManager.view.visibility = if (collapseKeyboardWindow) INVISIBLE else VISIBLE
+        val barHeightPx = dp(KawaiiBarComponent.currentHeightDp)
+        if (kawaiiBar.view.layoutParams?.height != barHeightPx) {
+            kawaiiBar.view.updateLayoutParams {
+                height = barHeightPx
+            }
+        }
         windowManager.view.updateLayoutParams {
             height = targetHeight
         }

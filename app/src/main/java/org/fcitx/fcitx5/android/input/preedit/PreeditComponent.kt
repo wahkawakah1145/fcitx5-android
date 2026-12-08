@@ -6,11 +6,17 @@ package org.fcitx.fcitx5.android.input.preedit
 
 import android.view.View
 import org.fcitx.fcitx5.android.core.FcitxEvent
+import org.fcitx.fcitx5.android.core.FcitxKeyMapping
+import org.fcitx.fcitx5.android.core.KeyStates
+import org.fcitx.fcitx5.android.core.KeySym
+import org.fcitx.fcitx5.android.data.InputFeedbacks
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.broadcast.InputBroadcastReceiver
 import org.fcitx.fcitx5.android.input.dependency.context
+import org.fcitx.fcitx5.android.input.dependency.inputMethodService
 import org.fcitx.fcitx5.android.input.dependency.theme
+import kotlin.math.absoluteValue
 import org.mechdancer.dependency.Dependent
 import org.mechdancer.dependency.UniqueComponent
 import org.mechdancer.dependency.manager.ManagedHandler
@@ -23,6 +29,7 @@ class PreeditComponent : UniqueComponent<PreeditComponent>(), Dependent, InputBr
     ManagedHandler by managedHandler() {
 
     private val context by manager.context()
+    private val service by manager.inputMethodService()
     private val theme by manager.theme()
 
     /**
@@ -42,6 +49,19 @@ class PreeditComponent : UniqueComponent<PreeditComponent>(), Dependent, InputBr
             // TODO make it customizable
             root.alpha = 0.8f
             root.visibility = View.INVISIBLE
+            onCursorMoveRequest = { steps ->
+                if (steps != 0) {
+                    InputFeedbacks.hapticFeedback(root)
+                    val sym = KeySym(
+                        if (steps > 0) FcitxKeyMapping.FcitxKey_Right else FcitxKeyMapping.FcitxKey_Left
+                    )
+                    service.postFcitxJob {
+                        repeat(steps.absoluteValue) {
+                            sendKey(sym, KeyStates.Virtual)
+                        }
+                    }
+                }
+            }
         }
     }
 

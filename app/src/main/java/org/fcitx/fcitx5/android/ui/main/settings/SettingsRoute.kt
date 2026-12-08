@@ -35,6 +35,8 @@ import org.fcitx.fcitx5.android.ui.main.settings.behavior.WebDavSyncFragment
 import org.fcitx.fcitx5.android.ui.main.settings.global.GlobalConfigFragment
 import org.fcitx.fcitx5.android.ui.main.settings.im.InputMethodConfigFragment
 import org.fcitx.fcitx5.android.ui.main.settings.im.InputMethodListFragment
+import org.fcitx.fcitx5.android.ui.main.settings.stats.TypingStatsFragment
+import org.fcitx.fcitx5.android.ui.main.settings.theme.AppThemeSettingsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.theme.ThemeFragment
 import org.fcitx.fcitx5.android.utils.AppUtil
 import org.fcitx.fcitx5.android.utils.config.ConfigDescriptor
@@ -97,6 +99,12 @@ sealed class SettingsRoute : Parcelable {
 
     @Serializable
     data object WebDavSync : SettingsRoute()
+
+    @Serializable
+    data object AppTheme : SettingsRoute()
+
+    @Serializable
+    data object TypingStats : SettingsRoute()
 
     @Serializable
     data object Developer : SettingsRoute()
@@ -257,6 +265,12 @@ sealed class SettingsRoute : Parcelable {
             }
             fragment<WebDavSyncFragment, WebDavSync> {
                 label = ctx.getString(R.string.webdav_sync)
+            }
+            fragment<AppThemeSettingsFragment, AppTheme> {
+                label = ctx.getString(R.string.app_ui_appearance)
+            }
+            fragment<TypingStatsFragment, TypingStats> {
+                label = ctx.getString(R.string.typing_stats)
             }
             fragment<DeveloperFragment, Developer> {
                 label = ctx.getString(R.string.developer)

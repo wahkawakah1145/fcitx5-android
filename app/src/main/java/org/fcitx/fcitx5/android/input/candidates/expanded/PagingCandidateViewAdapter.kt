@@ -54,7 +54,7 @@ open class PagingCandidateViewAdapter(val theme: Theme) :
 
     override fun onBindViewHolder(holder: CandidateViewHolder, position: Int) {
         refreshCandidateFontIfNeeded()
-        holder.ui.applyConfiguredTypeface(candFont)
+        holder.ui.applyConfiguredFontSize()
         val candidate = getItem(position) ?: CandidateWord.Empty
         holder.update(position + offset, candidate)
     }

@@ -18,6 +18,7 @@ import org.fcitx.fcitx5.android.daemon.launchOnReady
 import org.fcitx.fcitx5.android.data.clipboard.ClipboardManager
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
+import org.fcitx.fcitx5.android.input.dialog.QuickKeyboardSizeDialog
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardWindow
 import org.fcitx.fcitx5.android.input.dialog.AddMoreInputMethodsPrompt
 import org.fcitx.fcitx5.android.input.dialog.InputMethodPickerDialog
@@ -166,7 +167,8 @@ sealed class ButtonAction {
             InputMethodOptionsAction,
             ReloadConfigAction,
             VirtualKeyboardAction,
-            OneHandedKeyboardAction
+            OneHandedKeyboardAction,
+            QuickKeyboardSizeAction
         )
 
         /**
@@ -733,5 +735,34 @@ data object EditFontsetAction : ButtonAction() {
         context.startActivity(Intent(context, FontsetEditorActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         })
+    }
+}
+
+
+data object QuickKeyboardSizeAction : ButtonAction() {
+    override val id = "quick_keyboard_size"
+    override val defaultIcon = R.drawable.ic_baseline_tune_24
+    override val defaultLabelRes = R.string.quick_adjust_keyboard_size
+
+    override fun execute(
+        context: Context,
+        service: FcitxInputMethodService,
+        fcitx: FcitxConnection,
+        windowManager: InputWindowManager,
+        view: View?,
+        onActionComplete: (() -> Unit)?
+    ) {
+        service.showDialog(QuickKeyboardSizeDialog.build(context, service))
+        onActionComplete?.invoke()
+    }
+
+    override fun onLongPress(
+        context: Context,
+        service: FcitxInputMethodService,
+        fcitx: FcitxConnection,
+        windowManager: InputWindowManager,
+        view: View
+    ) {
+        service.inputView?.enterAdjustingMode()
     }
 }

@@ -1147,12 +1147,18 @@ abstract class BaseKeyboard(
                                 handled = true
                             }
                             if (countY != 0) {
-                                val sym =
-                                    if (countY > 0) FcitxKeyMapping.FcitxKey_Down else FcitxKeyMapping.FcitxKey_Up
-                                val action = KeyAction.SymAction(KeySym(sym), KeyStates.Virtual)
-                                repeat(countY.absoluteValue) {
-                                    onAction(action)
-                                    if (hapticOnRepeat) InputFeedbacks.hapticFeedback(view)
+                                // During pinyin/preedit composition, Up/Down is unhandled by preedit
+                                // and falls through to the host editor, which moves selection and
+                                // triggers fcitx reset() — making candidates disappear. Consume the
+                                // gesture without forwarding Up/Down while composing.
+                                if (!composing) {
+                                    val sym =
+                                        if (countY > 0) FcitxKeyMapping.FcitxKey_Down else FcitxKeyMapping.FcitxKey_Up
+                                    val action = KeyAction.SymAction(KeySym(sym), KeyStates.Virtual)
+                                    repeat(countY.absoluteValue) {
+                                        onAction(action)
+                                        if (hapticOnRepeat) InputFeedbacks.hapticFeedback(view)
+                                    }
                                 }
                                 handled = true
                             }

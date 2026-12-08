@@ -4,13 +4,28 @@ on:
   workflow_dispatch:
     inputs:
       build_type:
-        description: "APK build type"
+        description: "构建类型（release / debug）"
         required: true
         default: "release"
         type: choice
         options:
           - release
           - debug
+      build_app:
+        description: "编译主安装包 APK"
+        required: false
+        default: true
+        type: boolean
+      build_plugins:
+        description: "编译所有插件 APK"
+        required: false
+        default: true
+        type: boolean
+      publish_release:
+        description: "自动发布到 GitHub Release"
+        required: false
+        default: true
+        type: boolean
   push:
     branches:
       - main
@@ -20,60 +35,192 @@ on:
       - ".gitignore"
       - "docs/**"
 
-jobs:
-  build_arm64_apk:
-    runs-on: ubuntu-24.04
-    env:
-      BUILD_ABI: arm64-v8a
-      SIGN_KEY_BASE64: ${{ secrets.SIGNING_KEY }}
-      SIGN_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-      SIGN_KEY_PWD: ${{ secrets.KEY_PASSWORD }}
+permissions:
+  contents: write
 
+env:
+  BUILD_ABI: arm64-v8a
+  SIGN_KEY_BASE64: ${{ secrets.SIGNING_KEY }}
+  SIGN_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+  SIGN_KEY_PWD: ${{ secrets.KEY_PASSWORD }}
+
+jobs:
+  build_app:
+    name: 编译主安装包 (arm64-v8a)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_app }}
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout source code
+      - name: 拉取源码
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
           submodules: recursive
 
-      - name: Setup Java 17
+      - name: 配置 Java 17
         uses: actions/setup-java@v4
         with:
           distribution: "temurin"
           java-version: "17"
 
-      - name: Setup Android SDK
+      - name: 配置 Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Install CMake
+      - name: 安装 CMake
         run: sdkmanager --install "cmake;3.31.6"
 
-      - name: Install system dependencies
+      - name: 安装系统依赖
         run: |
           sudo apt-get update
           sudo apt-get install -y extra-cmake-modules gettext
 
-      - name: Prepare personal build sources
+      - name: 准备 personal build 源码
         run: |
           chmod +x ./prepare_personal_build.sh
           ./prepare_personal_build.sh
 
-      - name: Setup Gradle
+      - name: 配置 Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build arm64-v8a Release APK
+      - name: 编译 arm64-v8a Release 主包
         if: ${{ inputs.build_type != 'debug' }}
         run: ./gradlew :app:assembleRelease
 
-      - name: Build arm64-v8a Debug APK
+      - name: 编译 arm64-v8a Debug 主包
         if: ${{ inputs.build_type == 'debug' }}
         run: ./gradlew :app:assembleDebug
 
-      - name: Upload arm64-v8a APK
+      - name: 上传主安装包产物
         uses: actions/upload-artifact@v4
         with:
-          name: fcitx5-android-fx-arm64-v8a-${{ inputs.build_type || 'release' }}
+          name: app-arm64-v8a-${{ inputs.build_type || 'release' }}
           path: |
             app/build/outputs/apk/release/*.apk
             app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+  build_plugins:
+    name: 编译插件 (arm64-v8a)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_plugins }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 拉取源码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: 配置 Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: 配置 Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: 安装 CMake
+        run: sdkmanager --install "cmake;3.31.6"
+
+      - name: 安装系统依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y extra-cmake-modules gettext
+
+      - name: 准备 personal build 源码
+        run: |
+          chmod +x ./prepare_personal_build.sh
+          ./prepare_personal_build.sh
+
+      - name: 配置 Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 编译 arm64-v8a Release 插件
+        if: ${{ inputs.build_type != 'debug' }}
+        run: ./gradlew :assembleReleasePlugins
+
+      - name: 编译 arm64-v8a Debug 插件
+        if: ${{ inputs.build_type == 'debug' }}
+        run: ./gradlew :assembleDebugPlugins
+
+      - name: 收集插件 APK
+        shell: bash
+        run: |
+          mkdir -p plugin-apks
+          build_dir="${{ inputs.build_type || 'release' }}"
+          for dir in plugin/*/; do
+            if [ -d "$dir" ] && ls "$dir"build/outputs/apk/"$build_dir"/*.apk 1> /dev/null 2>&1; then
+              cp "$dir"build/outputs/apk/"$build_dir"/*.apk plugin-apks/
+            fi
+          done
+
+      - name: 上传插件产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugins-arm64-v8a-${{ inputs.build_type || 'release' }}
+          path: plugin-apks/*.apk
+          if-no-files-found: error
+
+  publish_release:
+    name: 发布到 GitHub Release
+    needs:
+      - build_app
+      - build_plugins
+    if: ${{ always() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && (needs.build_app.result == 'success' || needs.build_plugins.result == 'success') && (github.event_name != 'workflow_dispatch' || inputs.publish_release) }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 拉取源码历史
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 下载全部 APK 产物
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+
+      - name: 汇总 APK 文件
+        shell: bash
+        run: |
+          mkdir -p final-release
+          find release-artifacts -type f -name "*.apk" -exec cp {} final-release/ \;
+          ls -lh final-release/
+
+      - name: 生成中文版本标签与更新日志
+        id: meta
+        shell: bash
+        run: |
+          TZ_TIME=$(TZ=Asia/Shanghai date +'%Y%m%d-%H%M%S')
+          TZ_READABLE=$(TZ=Asia/Shanghai date +'%Y-%m-%d %H:%M:%S (UTC+8)')
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          TAG_NAME="arm64-${TZ_TIME}-${SHORT_SHA}"
+          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+
+          PREV_TAG=$(git tag --list 'arm64-*' --sort=-creatordate | head -n 1 || true)
+          {
+            echo "## 更新日志"
+            echo ""
+            echo "- 架构：\`arm64-v8a\`（${{ inputs.build_type || 'release' }}）"
+            echo "- 提交：\`${SHORT_SHA}\`"
+            echo "- 构建时间：${TZ_READABLE}"
+            echo ""
+            echo "### 本次提交"
+            echo ""
+            if [ -n "$PREV_TAG" ]; then
+              git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:'- %s（%h）' | head -n 30 || true
+            else
+              git log -n 15 --no-merges --pretty=format:'- %s（%h）' || true
+            fi
+            echo ""
+          } > release_notes.md
+          cat release_notes.md
+
+      - name: 创建 GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "arm64-v8a 自动构建 (${{ steps.meta.outputs.tag }})"
+          body_path: release_notes.md
+          prerelease: true
+          files: |
+            final-release/*.apk

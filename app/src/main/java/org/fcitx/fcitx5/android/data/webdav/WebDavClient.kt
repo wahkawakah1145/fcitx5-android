@@ -15,11 +15,13 @@ import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.io.IOException
+import java.net.URLDecoder
 import java.util.concurrent.TimeUnit
 
 object WebDavClient {
 
-    data class RemoteFileInfo(
+    data class RemoteBackupItem(
+        val fileName: String,
         val contentLength: Long?,
         val lastModified: String?
     )
@@ -47,6 +49,10 @@ object WebDavClient {
             .build()
     }
 
+    private val responseBlockRegex =
+        Regex("""<[^:>]*:?response\b[^>]*>(.*?)</[^:>]*:?response>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val hrefRegex =
+        Regex("""<[^:>]*:?href[^>]*>\s*([^<]+?)\s*</[^:>]*:?href>""", RegexOption.IGNORE_CASE)
     private val contentLengthRegex =
         Regex("""<[^:>]*:?getcontentlength[^>]*>\s*(\d+)\s*</[^:>]*:?getcontentlength>""", RegexOption.IGNORE_CASE)
     private val lastModifiedRegex =
@@ -105,7 +111,6 @@ object WebDavClient {
                 if (resp.code == 401 || resp.code == 403) {
                     throw formatHttpError("WebDAV auth", resp.code, resp.message)
                 }
-                // Some WebDAV servers disallow PROPFIND at root but accept OPTIONS
                 val optionsReq = Request.Builder()
                     .url("$baseUrl/")
                     .applyAuth(config)
@@ -135,8 +140,6 @@ object WebDavClient {
                     .method("MKCOL", ByteArray(0).toRequestBody(null))
                     .build()
                 client.newCall(req).execute().use { resp ->
-                    // 201 Created: created now
-                    // 200/204/301/405/409: directory already exists on various WebDAV servers
                     when (resp.code) {
                         200, 201, 204, 301, 405, 409 -> Unit
                         401, 403 -> throw formatHttpError("MKCOL", resp.code, resp.message)
@@ -149,37 +152,52 @@ object WebDavClient {
         }
     }
 
-    suspend fun statBackupFile(config: WebDavConfig): Result<RemoteFileInfo?> = withContext(Dispatchers.IO) {
+    /**
+     * List all `.zip` backup snapshots inside the configured remote directory,
+     * sorted newest-first.
+     */
+    suspend fun listBackupFiles(config: WebDavConfig): Result<List<RemoteBackupItem>> = withContext(Dispatchers.IO) {
         runCatching {
             val baseUrl = normalizeBaseUrl(config.serverUrl)
-            val segments = buildDirSegments(config.remoteDir) + config.backupFileName
-            val fileUrl = buildUrl(baseUrl, segments, trailingSlash = false)
+            val dirUrl = buildUrl(baseUrl, buildDirSegments(config.remoteDir), trailingSlash = true)
             val req = Request.Builder()
-                .url(fileUrl)
+                .url(dirUrl)
                 .applyAuth(config)
-                .header("Depth", "0")
+                .header("Depth", "1")
                 .method("PROPFIND", PROPFIND_BODY.toRequestBody(xmlMediaType))
                 .build()
             client.newCall(req).execute().use { resp ->
-                when {
-                    resp.code == 404 -> null
-                    resp.isSuccessful || resp.code == 207 -> {
-                        val body = resp.body?.string().orEmpty()
-                        val length = contentLengthRegex.find(body)?.groupValues?.getOrNull(1)?.toLongOrNull()
-                        val modified = lastModifiedRegex.find(body)?.groupValues?.getOrNull(1)
-                        RemoteFileInfo(contentLength = length, lastModified = modified)
-                    }
-                    else -> throw formatHttpError("PROPFIND", resp.code, resp.message)
+                if (resp.code == 404) return@runCatching emptyList()
+                if (!resp.isSuccessful && resp.code != 207) {
+                    throw formatHttpError("PROPFIND", resp.code, resp.message)
                 }
+                val body = resp.body?.string().orEmpty()
+                val items = mutableListOf<RemoteBackupItem>()
+                responseBlockRegex.findAll(body).forEach { blockMatch ->
+                    val block = blockMatch.groupValues[1]
+                    val rawHref = hrefRegex.find(block)?.groupValues?.getOrNull(1)?.trim() ?: return@forEach
+                    if (rawHref.endsWith("/")) return@forEach
+                    val rawName = rawHref.substringAfterLast('/')
+                    val decodedName = runCatching { URLDecoder.decode(rawName, "UTF-8") }.getOrDefault(rawName)
+                    if (!decodedName.endsWith(".zip", ignoreCase = true)) return@forEach
+                    val length = contentLengthRegex.find(block)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                    val modified = lastModifiedRegex.find(block)?.groupValues?.getOrNull(1)?.trim()
+                    items.add(RemoteBackupItem(decodedName, length, modified))
+                }
+                items.sortedByDescending { it.fileName }
             }
         }
     }
 
-    suspend fun uploadFile(config: WebDavConfig, localFile: File): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun uploadFileWithName(
+        config: WebDavConfig,
+        fileName: String,
+        localFile: File
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             ensureDirectory(config).getOrThrow()
             val baseUrl = normalizeBaseUrl(config.serverUrl)
-            val segments = buildDirSegments(config.remoteDir) + config.backupFileName
+            val segments = buildDirSegments(config.remoteDir) + fileName
             val fileUrl = buildUrl(baseUrl, segments, trailingSlash = false)
             val req = Request.Builder()
                 .url(fileUrl)
@@ -194,10 +212,14 @@ object WebDavClient {
         }
     }
 
-    suspend fun downloadFile(config: WebDavConfig, destFile: File): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun downloadFileByName(
+        config: WebDavConfig,
+        fileName: String,
+        destFile: File
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val baseUrl = normalizeBaseUrl(config.serverUrl)
-            val segments = buildDirSegments(config.remoteDir) + config.backupFileName
+            val segments = buildDirSegments(config.remoteDir) + fileName
             val fileUrl = buildUrl(baseUrl, segments, trailingSlash = false)
             val req = Request.Builder()
                 .url(fileUrl)

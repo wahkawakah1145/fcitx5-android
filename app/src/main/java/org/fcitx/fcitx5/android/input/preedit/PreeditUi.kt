@@ -11,8 +11,12 @@ import android.graphics.drawable.shapes.RectShape
 import android.text.Spanned
 import android.text.SpannedString
 import android.text.style.DynamicDrawableSpan
+import android.annotation.SuppressLint
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.TextView
+import kotlin.math.abs
 import androidx.annotation.ColorInt
 import androidx.core.text.buildSpannedString
 import org.fcitx.fcitx5.android.core.FcitxEvent
@@ -57,7 +61,69 @@ open class PreeditUi(
         typeface = FontProviders.resolveTypeface("preedit_font", typeface)
     }
 
-    private val upView = createTextView()
+    var onCursorMoveRequest: ((steps: Int) -> Unit)? = null
+
+    private var lastAuxUpLength = 0
+    private var lastPreeditText = ""
+    private var lastPreeditCursor = -1
+    private var insertedCursorOffset = -1
+
+    @SuppressLint("ClickableViewAccessibility")
+    private val upView = createTextView().apply {
+        val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop
+        var downX = 0f
+        var downY = 0f
+        setOnTouchListener { v, event ->
+            val callback = onCursorMoveRequest ?: return@setOnTouchListener false
+            if (lastPreeditText.isEmpty()) return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (abs(event.x - downX) <= touchSlop && abs(event.y - downY) <= touchSlop) {
+                        val tv = v as? TextView ?: return@setOnTouchListener true
+                        val textLayout = tv.layout ?: return@setOnTouchListener true
+                        val relX = (event.x - tv.totalPaddingLeft + tv.scrollX).coerceAtLeast(0f)
+                        val relY = (event.y - tv.totalPaddingTop + tv.scrollY)
+                            .coerceIn(0f, (textLayout.height - 1).coerceAtLeast(0).toFloat())
+                        val line = textLayout.getLineForVertical(relY.toInt())
+                        var rawOffset = textLayout.getOffsetForHorizontal(line, relX)
+                        // Account for the visual '|' CursorSpan inserted at insertedCursorOffset
+                        if (insertedCursorOffset >= 0 && rawOffset > insertedCursorOffset) {
+                            rawOffset -= 1
+                        }
+                        val targetIndex = (rawOffset - lastAuxUpLength).coerceIn(0, lastPreeditText.length)
+                        val currentIndex = if (lastPreeditCursor in 0..lastPreeditText.length) {
+                            lastPreeditCursor
+                        } else {
+                            lastPreeditText.length
+                        }
+                        if (targetIndex != currentIndex) {
+                            val start = minOf(currentIndex, targetIndex)
+                            val end = maxOf(currentIndex, targetIndex)
+                            val segment = lastPreeditText.substring(start, end)
+                            // Fcitx5 pinyin inserts spaces between syllables that Left/Right skips over
+                            var nonSpaceCodePoints = 0
+                            var i = 0
+                            while (i < segment.length) {
+                                val cp = segment.codePointAt(i)
+                                if (cp != ' '.code) nonSpaceCodePoints++
+                                i += Character.charCount(cp)
+                            }
+                            val stepCount = if (nonSpaceCodePoints > 0) nonSpaceCodePoints else 1
+                            val signedSteps = if (targetIndex > currentIndex) stepCount else -stepCount
+                            callback(signedSteps)
+                        }
+                    }
+                    true
+                }
+                else -> true
+            }
+        }
+    }
 
     private val downView = createTextView()
 
@@ -116,19 +182,27 @@ open class PreeditUi(
         val downString = inputPanel.auxDown.toSpannedString(activeBkg)
         val hasUp = upString.isNotEmpty()
         val hasDown = downString.isNotEmpty()
+        lastAuxUpLength = inputPanel.auxUp.length
+        lastPreeditText = inputPanel.preedit.strings.joinToString("")
+        lastPreeditCursor = inputPanel.preedit.cursor
         visible = hasUp || hasDown
         if (!visible) {
+            insertedCursorOffset = -1
             updateTextView(upView, "", false)
             updateTextView(downView, "", false)
             return
         }
         val upStringWithCursor = if (upCursor < 0 || upCursor == upString.length) {
+            insertedCursorOffset = -1
             upString
-        } else buildSpannedString {
-            if (upCursor > 0) append(upString, 0, upCursor)
-            append('|')
-            setSpan(cursorSpan, upCursor, upCursor + 1, Spanned.SPAN_INCLUSIVE_EXCLUSIVE)
-            append(upString, upCursor, upString.length)
+        } else {
+            insertedCursorOffset = upCursor
+            buildSpannedString {
+                if (upCursor > 0) append(upString, 0, upCursor)
+                append('|')
+                setSpan(cursorSpan, upCursor, upCursor + 1, Spanned.SPAN_INCLUSIVE_EXCLUSIVE)
+                append(upString, upCursor, upString.length)
+            }
         }
         updateTextView(upView, upStringWithCursor, hasUp)
         updateTextView(downView, downString, hasDown)

@@ -1,6 +1,1080 @@
+diff --git a/.github/workflows/build-arm64-apk.yml b/.github/workflows/build-arm64-apk.yml
+new file mode 100644
+--- /dev/null
++++ b/.github/workflows/build-arm64-apk.yml
+@@ -0,0 +1,153 @@
++name: Build arm64-v8a APK
++
++on:
++  workflow_dispatch:
++    inputs:
++      build_type:
++        description: "APK build type"
++        required: true
++        default: "release"
++        type: choice
++        options:
++          - release
++          - debug
++      build_app:
++        description: "Build main app APK"
++        required: false
++        default: true
++        type: boolean
++      build_plugins:
++        description: "Build plugin APKs"
++        required: false
++        default: true
++        type: boolean
++  push:
++    branches:
++      - main
++      - master
++    paths-ignore:
++      - "*.md"
++      - ".gitignore"
++      - "docs/**"
++
++env:
++  BUILD_ABI: arm64-v8a
++  SIGN_KEY_BASE64: ${{ secrets.SIGNING_KEY }}
++  SIGN_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
++  SIGN_KEY_PWD: ${{ secrets.KEY_PASSWORD }}
++
++jobs:
++  build_app:
++    name: Build Main APK (arm64-v8a)
++    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_app }}
++    runs-on: ubuntu-24.04
++    steps:
++      - name: Checkout source code
++        uses: actions/checkout@v4
++        with:
++          fetch-depth: 0
++          submodules: recursive
++
++      - name: Setup Java 17
++        uses: actions/setup-java@v4
++        with:
++          distribution: "temurin"
++          java-version: "17"
++
++      - name: Setup Android SDK
++        uses: android-actions/setup-android@v4
++
++      - name: Install CMake
++        run: sdkmanager --install "cmake;3.31.6"
++
++      - name: Install system dependencies
++        run: |
++          sudo apt-get update
++          sudo apt-get install -y extra-cmake-modules gettext
++
++      - name: Prepare personal build sources
++        run: |
++          chmod +x ./prepare_personal_build.sh
++          ./prepare_personal_build.sh
++
++      - name: Setup Gradle
++        uses: gradle/actions/setup-gradle@v4
++
++      - name: Build arm64-v8a Release APK
++        if: ${{ inputs.build_type != 'debug' }}
++        run: ./gradlew :app:assembleRelease
++
++      - name: Build arm64-v8a Debug APK
++        if: ${{ inputs.build_type == 'debug' }}
++        run: ./gradlew :app:assembleDebug
++
++      - name: Upload Main APK
++        uses: actions/upload-artifact@v4
++        with:
++          name: app-arm64-v8a-${{ inputs.build_type || 'release' }}
++          path: |
++            app/build/outputs/apk/release/*.apk
++            app/build/outputs/apk/debug/*.apk
++          if-no-files-found: error
++
++  build_plugins:
++    name: Build Plugin APKs (arm64-v8a)
++    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_plugins }}
++    runs-on: ubuntu-24.04
++    steps:
++      - name: Checkout source code
++        uses: actions/checkout@v4
++        with:
++          fetch-depth: 0
++          submodules: recursive
++
++      - name: Setup Java 17
++        uses: actions/setup-java@v4
++        with:
++          distribution: "temurin"
++          java-version: "17"
++
++      - name: Setup Android SDK
++        uses: android-actions/setup-android@v4
++
++      - name: Install CMake
++        run: sdkmanager --install "cmake;3.31.6"
++
++      - name: Install system dependencies
++        run: |
++          sudo apt-get update
++          sudo apt-get install -y extra-cmake-modules gettext
++
++      - name: Prepare personal build sources
++        run: |
++          chmod +x ./prepare_personal_build.sh
++          ./prepare_personal_build.sh
++
++      - name: Setup Gradle
++        uses: gradle/actions/setup-gradle@v4
++
++      - name: Build arm64-v8a Release Plugins
++        if: ${{ inputs.build_type != 'debug' }}
++        run: ./gradlew :assembleReleasePlugins
++
++      - name: Build arm64-v8a Debug Plugins
++        if: ${{ inputs.build_type == 'debug' }}
++        run: ./gradlew :assembleDebugPlugins
++
++      - name: Collect Plugin APKs
++        shell: bash
++        run: |
++          mkdir -p plugin-apks
++          build_dir="${{ inputs.build_type || 'release' }}"
++          for dir in plugin/*/; do
++            if [ -d "$dir" ] && ls "$dir"build/outputs/apk/"$build_dir"/*.apk 1> /dev/null 2>&1; then
++              cp "$dir"build/outputs/apk/"$build_dir"/*.apk plugin-apks/
++            fi
++          done
++
++      - name: Upload Plugin APKs
++        uses: actions/upload-artifact@v4
++        with:
++          name: plugins-arm64-v8a-${{ inputs.build_type || 'release' }}
++          path: plugin-apks/*.apk
++          if-no-files-found: error
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -73,6 +73,7 @@
+         android:roundIcon="@mipmap/app_icon_round"
+         android:supportsRtl="true"
+         android:theme="@style/Theme.FcitxAppTheme"
++        android:enableOnBackInvokedCallback="true"
+         android:usesCleartextTraffic="true"
+         tools:replace="android:supportsRtl"
+         tools:targetApi="33">
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/data/UserDataManager.kt b/app/src/main/java/org/fcitx/fcitx5/android/data/UserDataManager.kt
+--- a/app/src/main/java/org/fcitx/fcitx5/android/data/UserDataManager.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/data/UserDataManager.kt
+@@ -9,6 +9,7 @@
+ import kotlinx.serialization.json.Json
+ import kotlinx.serialization.json.encodeToStream
+ import org.fcitx.fcitx5.android.R
++import org.fcitx.fcitx5.android.data.webdav.WebDavPrefs
+ import org.fcitx.fcitx5.android.utils.Const
+ import org.fcitx.fcitx5.android.utils.appContext
+ import org.fcitx.fcitx5.android.utils.errorRuntime
+@@ -83,6 +84,8 @@
+             }
+             if (!f.isFile) return@forEach
+             val mappedRelated = when {
++                // Never export WebDAV credentials into backup archives
++                f.name == WebDavPrefs.PREFS_FILE_NAME -> return@forEach
+                 f.name == currentPrefsFileName ->
+                     related.substring(0, related.length - f.name.length) + canonicalPrefsFileName
+                 // Skip other variants' preferences files to avoid confusion on import.
+@@ -169,6 +172,9 @@
+         // Copy files, renaming the exported package-specific file to current package name
+         source.listFiles()?.forEach { sourceFile ->
+             when {
++                sourceFile.name == WebDavPrefs.PREFS_FILE_NAME -> {
++                    // Preserve local WebDAV configuration across restores
++                }
+                 sourceFile == exportedPrefsFile -> {
+                     sourceFile.copyTo(File(target, "${currentPkgName}_preferences.xml"), overwrite = true)
+                 }
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/data/prefs/AppPrefs.kt b/app/src/main/java/org/fcitx/fcitx5/android/data/prefs/AppPrefs.kt
+--- a/app/src/main/java/org/fcitx/fcitx5/android/data/prefs/AppPrefs.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/data/prefs/AppPrefs.kt
+@@ -347,6 +347,23 @@
+             false
+         )
+ 
++        val candidateBarHeight = int(
++            R.string.candidate_bar_height,
++            "candidate_bar_height",
++            40,
++            28,
++            72,
++            "dp"
++        )
++        val candidateBarFontSize = int(
++            R.string.candidate_bar_font_size,
++            "candidate_bar_font_size",
++            20,
++            12,
++            36,
++            "sp"
++        )
++
+         val horizontalCandidateStyle = enumList(
+             R.string.horizontal_candidate_style,
+             "horizontal_candidate_style",
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/data/stats/TypingStatsManager.kt b/app/src/main/java/org/fcitx/fcitx5/android/data/stats/TypingStatsManager.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/org/fcitx/fcitx5/android/data/stats/TypingStatsManager.kt
+@@ -0,0 +1,216 @@
++/*
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
++ */
++package org.fcitx.fcitx5.android.data.stats
++
++import android.content.Context
++import android.content.SharedPreferences
++import androidx.core.content.edit
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.launch
++import kotlinx.serialization.Serializable
++import kotlinx.serialization.json.Json
++import org.fcitx.fcitx5.android.utils.appContext
++import java.io.File
++import java.text.SimpleDateFormat
++import java.util.Calendar
++import java.util.Date
++import java.util.Locale
++
++@Serializable
++data class TypingStatsSnapshot(
++    val totalChars: Long = 0L,
++    val totalCommits: Long = 0L,
++    val dailyChars: Map<String, Long> = emptyMap(),
++    val dailyCommits: Map<String, Long> = emptyMap(),
++    val wordFreq: Map<String, Int> = emptyMap()
++)
++
++object TypingStatsManager {
++
++    private const val PREFS_NAME = "typing_stats_prefs"
++    private const val KEY_ENABLED = "typing_stats_enabled"
++    private const val STATS_FILE_NAME = "typing_stats.json"
++    private const val MAX_DAILY_DAYS = 90
++    private const val MAX_TRACKED_WORDS = 500
++    private const val SAVE_DEBOUNCE_MS = 3000L
++
++    private val json = Json {
++        ignoreUnknownKeys = true
++        encodeDefaults = true
++    }
++
++    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
++    private val lock = Any()
++    private val statsFile: File by lazy { File(appContext.filesDir, STATS_FILE_NAME) }
++    private val prefs: SharedPreferences by lazy {
++        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
++    }
++
++    private var loaded = false
++    private var totalChars = 0L
++    private var totalCommits = 0L
++    private val dailyChars = LinkedHashMap<String, Long>()
++    private val dailyCommits = LinkedHashMap<String, Long>()
++    private val wordFreq = HashMap<String, Int>()
++    private var saveJob: Job? = null
++
++    private val wordTokenRegex = Regex("""[\p{IsHan}]{1,10}|[A-Za-z][A-Za-z0-9'_-]{1,23}""")
++
++    var enabled: Boolean
++        get() = prefs.getBoolean(KEY_ENABLED, true)
++        set(value) = prefs.edit { putBoolean(KEY_ENABLED, value) }
++
++    private fun todayKey(): String {
++        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
++    }
++
++    private fun ensureLoadedLocked() {
++        if (loaded) return
++        loaded = true
++        if (!statsFile.isFile) return
++        runCatching {
++            val snap = json.decodeFromString<TypingStatsSnapshot>(statsFile.readText())
++            totalChars = snap.totalChars
++            totalCommits = snap.totalCommits
++            dailyChars.clear()
++            dailyChars.putAll(snap.dailyChars)
++            dailyCommits.clear()
++            dailyCommits.putAll(snap.dailyCommits)
++            wordFreq.clear()
++            wordFreq.putAll(snap.wordFreq)
++        }
++    }
++
++    fun recordCommit(text: String) {
++        if (!enabled) return
++        val trimmed = text.trim()
++        if (trimmed.isEmpty()) return
++        val charCount = trimmed.codePointCount(0, trimmed.length).toLong()
++        if (charCount <= 0L) return
++
++        val day = todayKey()
++        synchronized(lock) {
++            ensureLoadedLocked()
++            totalChars += charCount
++            totalCommits += 1L
++            dailyChars[day] = (dailyChars[day] ?: 0L) + charCount
++            dailyCommits[day] = (dailyCommits[day] ?: 0L) + 1L
++
++            // Record meaningful words/phrases for the word cloud
++            if (trimmed.length <= 24) {
++                wordTokenRegex.findAll(trimmed).forEach { match ->
++                    val token = match.value.lowercase(Locale.ROOT)
++                    if (token.isNotEmpty()) {
++                        wordFreq[token] = (wordFreq[token] ?: 0) + 1
++                    }
++                }
++            }
++
++            if (wordFreq.size > MAX_TRACKED_WORDS * 2) {
++                pruneWordFreqLocked()
++            }
++            if (dailyChars.size > MAX_DAILY_DAYS + 15) {
++                pruneDailyLocked()
++            }
++        }
++        scheduleSave()
++    }
++
++    private fun pruneWordFreqLocked() {
++        val top = wordFreq.entries
++            .sortedByDescending { it.value }
++            .take(MAX_TRACKED_WORDS)
++        wordFreq.clear()
++        top.forEach { (k, v) -> wordFreq[k] = v }
++    }
++
++    private fun pruneDailyLocked() {
++        val keepKeys = dailyChars.keys.sortedDescending().take(MAX_DAILY_DAYS).toSet()
++        dailyChars.keys.retainAll(keepKeys)
++        dailyCommits.keys.retainAll(keepKeys)
++    }
++
++    private fun scheduleSave() {
++        saveJob?.cancel()
++        saveJob = scope.launch {
++            delay(SAVE_DEBOUNCE_MS)
++            persistNow()
++        }
++    }
++
++    private fun persistNow() {
++        val snapshot = synchronized(lock) {
++            ensureLoadedLocked()
++            if (wordFreq.size > MAX_TRACKED_WORDS) {
++                pruneWordFreqLocked()
++            }
++            TypingStatsSnapshot(
++                totalChars = totalChars,
++                totalCommits = totalCommits,
++                dailyChars = LinkedHashMap(dailyChars),
++                dailyCommits = LinkedHashMap(dailyCommits),
++                wordFreq = HashMap(wordFreq)
++            )
++        }
++        runCatching {
++            val tmp = File(statsFile.parentFile, "$STATS_FILE_NAME.tmp")
++            tmp.writeText(json.encodeToString(TypingStatsSnapshot.serializer(), snapshot))
++            if (!tmp.renameTo(statsFile)) {
++                tmp.copyTo(statsFile, overwrite = true)
++                tmp.delete()
++            }
++        }
++    }
++
++    fun getSnapshot(): TypingStatsSnapshot = synchronized(lock) {
++        ensureLoadedLocked()
++        TypingStatsSnapshot(
++            totalChars = totalChars,
++            totalCommits = totalCommits,
++            dailyChars = LinkedHashMap(dailyChars),
++            dailyCommits = LinkedHashMap(dailyCommits),
++            wordFreq = HashMap(wordFreq)
++        )
++    }
++
++    fun getTodayChars(snapshot: TypingStatsSnapshot = getSnapshot()): Long {
++        return snapshot.dailyChars[todayKey()] ?: 0L
++    }
++
++    fun getTodayCommits(snapshot: TypingStatsSnapshot = getSnapshot()): Long {
++        return snapshot.dailyCommits[todayKey()] ?: 0L
++    }
++
++    fun getLast7DaysChars(snapshot: TypingStatsSnapshot = getSnapshot()): Long {
++        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
++        val cal = Calendar.getInstance()
++        var sum = 0L
++        repeat(7) {
++            val key = fmt.format(cal.time)
++            sum += snapshot.dailyChars[key] ?: 0L
++            cal.add(Calendar.DAY_OF_YEAR, -1)
++        }
++        return sum
++    }
++
++    fun clearAll() {
++        synchronized(lock) {
++            loaded = true
++            totalChars = 0L
++            totalCommits = 0L
++            dailyChars.clear()
++            dailyCommits.clear()
++            wordFreq.clear()
++        }
++        saveJob?.cancel()
++        scope.launch {
++            runCatching { statsFile.delete() }
++        }
++    }
++}
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavClient.kt b/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavClient.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavClient.kt
+@@ -0,0 +1,253 @@
++/*
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
++ */
++package org.fcitx.fcitx5.android.data.webdav
++
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++import okhttp3.Credentials
++import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
++import okhttp3.MediaType.Companion.toMediaType
++import okhttp3.OkHttpClient
++import okhttp3.Request
++import okhttp3.RequestBody.Companion.asRequestBody
++import okhttp3.RequestBody.Companion.toRequestBody
++import java.io.File
++import java.io.IOException
++import java.net.URLDecoder
++import java.util.concurrent.TimeUnit
++
++object WebDavClient {
++
++    data class RemoteBackupItem(
++        val fileName: String,
++        val contentLength: Long?,
++        val lastModified: String?
++    )
++
++    private val xmlMediaType = "application/xml; charset=utf-8".toMediaType()
++    private val zipMediaType = "application/zip".toMediaType()
++
++    private const val PROPFIND_BODY =
++        """<?xml version="1.0" encoding="utf-8"?>
++<d:propfind xmlns:d="DAV:">
++  <d:prop>
++    <d:getlastmodified/>
++    <d:getcontentlength/>
++    <d:resourcetype/>
++  </d:prop>
++</d:propfind>"""
++
++    private val client: OkHttpClient by lazy {
++        OkHttpClient.Builder()
++            .connectTimeout(15, TimeUnit.SECONDS)
++            .readTimeout(60, TimeUnit.SECONDS)
++            .writeTimeout(60, TimeUnit.SECONDS)
++            .followRedirects(true)
++            .followSslRedirects(true)
++            .build()
++    }
++
++    private val responseBlockRegex =
++        Regex("""<[^:>]*:?response\b[^>]*>(.*?)</[^:>]*:?response>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
++    private val hrefRegex =
++        Regex("""<[^:>]*:?href[^>]*>\s*([^<]+?)\s*</[^:>]*:?href>""", RegexOption.IGNORE_CASE)
++    private val contentLengthRegex =
++        Regex("""<[^:>]*:?getcontentlength[^>]*>\s*(\d+)\s*</[^:>]*:?getcontentlength>""", RegexOption.IGNORE_CASE)
++    private val lastModifiedRegex =
++        Regex("""<[^:>]*:?getlastmodified[^>]*>\s*([^<]+?)\s*</[^:>]*:?getlastmodified>""", RegexOption.IGNORE_CASE)
++
++    private fun normalizeBaseUrl(rawUrl: String): String {
++        val trimmed = rawUrl.trim().trimEnd('/')
++        if (trimmed.isEmpty()) throw IOException("WebDAV URL is empty")
++        val withScheme = if (trimmed.startsWith("http://", ignoreCase = true) ||
++            trimmed.startsWith("https://", ignoreCase = true)
++        ) {
++            trimmed
++        } else {
++            "https://$trimmed"
++        }
++        val parsed = withScheme.toHttpUrlOrNull()
++            ?: throw IOException("Invalid WebDAV URL: $rawUrl")
++        return parsed.toString().trimEnd('/')
++    }
++
++    private fun buildDirSegments(remoteDir: String): List<String> =
++        remoteDir.split('/').map { it.trim() }.filter { it.isNotEmpty() && it != "." && it != ".." }
++
++    private fun buildUrl(baseUrl: String, segments: List<String>, trailingSlash: Boolean = false): String {
++        val builder = baseUrl.toHttpUrlOrNull()?.newBuilder()
++            ?: throw IOException("Invalid WebDAV URL: $baseUrl")
++        segments.forEach { builder.addPathSegment(it) }
++        val built = builder.build().toString()
++        return if (trailingSlash && !built.endsWith("/")) "$built/" else built
++    }
++
++    private fun Request.Builder.applyAuth(config: WebDavConfig): Request.Builder {
++        if (config.username.isNotEmpty() || config.password.isNotEmpty()) {
++            header("Authorization", Credentials.basic(config.username, config.password, Charsets.UTF_8))
++        }
++        return this
++    }
++
++    private fun formatHttpError(action: String, code: Int, message: String): IOException {
++        return IOException("$action failed: HTTP $code ${message.trim()}".trim())
++    }
++
++    suspend fun testConnection(config: WebDavConfig): Result<Unit> = withContext(Dispatchers.IO) {
++        runCatching {
++            val baseUrl = normalizeBaseUrl(config.serverUrl)
++            val propfindReq = Request.Builder()
++                .url("$baseUrl/")
++                .applyAuth(config)
++                .header("Depth", "0")
++                .method("PROPFIND", PROPFIND_BODY.toRequestBody(xmlMediaType))
++                .build()
++            client.newCall(propfindReq).execute().use { resp ->
++                if (resp.isSuccessful || resp.code == 207) {
++                    return@runCatching
++                }
++                if (resp.code == 401 || resp.code == 403) {
++                    throw formatHttpError("WebDAV auth", resp.code, resp.message)
++                }
++                val optionsReq = Request.Builder()
++                    .url("$baseUrl/")
++                    .applyAuth(config)
++                    .method("OPTIONS", null)
++                    .build()
++                client.newCall(optionsReq).execute().use { optResp ->
++                    if (!optResp.isSuccessful) {
++                        throw formatHttpError("WebDAV connection", optResp.code, optResp.message)
++                    }
++                }
++            }
++        }
++    }
++
++    suspend fun ensureDirectory(config: WebDavConfig): Result<Unit> = withContext(Dispatchers.IO) {
++        runCatching {
++            val baseUrl = normalizeBaseUrl(config.serverUrl)
++            val segments = buildDirSegments(config.remoteDir)
++            if (segments.isEmpty()) return@runCatching
++            val current = mutableListOf<String>()
++            for (segment in segments) {
++                current.add(segment)
++                val dirUrl = buildUrl(baseUrl, current, trailingSlash = true)
++                val req = Request.Builder()
++                    .url(dirUrl)
++                    .applyAuth(config)
++                    .method("MKCOL", ByteArray(0).toRequestBody(null))
++                    .build()
++                client.newCall(req).execute().use { resp ->
++                    when (resp.code) {
++                        200, 201, 204, 301, 405, 409 -> Unit
++                        401, 403 -> throw formatHttpError("MKCOL", resp.code, resp.message)
++                        else -> if (!resp.isSuccessful) {
++                            throw formatHttpError("MKCOL", resp.code, resp.message)
++                        }
++                    }
++                }
++            }
++        }
++    }
++
++    /**
++     * List all `.zip` backup snapshots inside the configured remote directory,
++     * sorted newest-first.
++     */
++    suspend fun listBackupFiles(config: WebDavConfig): Result<List<RemoteBackupItem>> = withContext(Dispatchers.IO) {
++        runCatching {
++            val baseUrl = normalizeBaseUrl(config.serverUrl)
++            val dirUrl = buildUrl(baseUrl, buildDirSegments(config.remoteDir), trailingSlash = true)
++            val req = Request.Builder()
++                .url(dirUrl)
++                .applyAuth(config)
++                .header("Depth", "1")
++                .method("PROPFIND", PROPFIND_BODY.toRequestBody(xmlMediaType))
++                .build()
++            client.newCall(req).execute().use { resp ->
++                if (resp.code == 404) return@runCatching emptyList()
++                if (!resp.isSuccessful && resp.code != 207) {
++                    throw formatHttpError("PROPFIND", resp.code, resp.message)
++                }
++                val body = resp.body?.string().orEmpty()
++                val items = mutableListOf<RemoteBackupItem>()
++                responseBlockRegex.findAll(body).forEach { blockMatch ->
++                    val block = blockMatch.groupValues[1]
++                    val rawHref = hrefRegex.find(block)?.groupValues?.getOrNull(1)?.trim() ?: return@forEach
++                    if (rawHref.endsWith("/")) return@forEach
++                    val rawName = rawHref.substringAfterLast('/')
++                    val decodedName = runCatching { URLDecoder.decode(rawName, "UTF-8") }.getOrDefault(rawName)
++                    if (!decodedName.endsWith(".zip", ignoreCase = true)) return@forEach
++                    val length = contentLengthRegex.find(block)?.groupValues?.getOrNull(1)?.toLongOrNull()
++                    val modified = lastModifiedRegex.find(block)?.groupValues?.getOrNull(1)?.trim()
++                    items.add(RemoteBackupItem(decodedName, length, modified))
++                }
++                items.sortedByDescending { it.fileName }
++            }
++        }
++    }
++
++    suspend fun uploadFileWithName(
++        config: WebDavConfig,
++        fileName: String,
++        localFile: File
++    ): Result<Unit> = withContext(Dispatchers.IO) {
++        runCatching {
++            ensureDirectory(config).getOrThrow()
++            val baseUrl = normalizeBaseUrl(config.serverUrl)
++            val segments = buildDirSegments(config.remoteDir) + fileName
++            val fileUrl = buildUrl(baseUrl, segments, trailingSlash = false)
++            val req = Request.Builder()
++                .url(fileUrl)
++                .applyAuth(config)
++                .put(localFile.asRequestBody(zipMediaType))
++                .build()
++            client.newCall(req).execute().use { resp ->
++                if (!resp.isSuccessful) {
++                    throw formatHttpError("PUT", resp.code, resp.message)
++                }
++            }
++        }
++    }
++
++    suspend fun downloadFileByName(
++        config: WebDavConfig,
++        fileName: String,
++        destFile: File
++    ): Result<Unit> = withContext(Dispatchers.IO) {
++        runCatching {
++            val baseUrl = normalizeBaseUrl(config.serverUrl)
++            val segments = buildDirSegments(config.remoteDir) + fileName
++            val fileUrl = buildUrl(baseUrl, segments, trailingSlash = false)
++            val req = Request.Builder()
++                .url(fileUrl)
++                .applyAuth(config)
++                .get()
++                .build()
++            client.newCall(req).execute().use { resp ->
++                if (!resp.isSuccessful) {
++                    throw formatHttpError("GET", resp.code, resp.message)
++                }
++                val body = resp.body ?: throw IOException("Empty response body from WebDAV server")
++                val tmpFile = File(destFile.parentFile, "${destFile.name}.part")
++                try {
++                    body.byteStream().use { input ->
++                        tmpFile.outputStream().buffered().use { output ->
++                            input.copyTo(output)
++                        }
++                    }
++                    if (destFile.exists()) destFile.delete()
++                    if (!tmpFile.renameTo(destFile)) {
++                        tmpFile.copyTo(destFile, overwrite = true)
++                        tmpFile.delete()
++                    }
++                } catch (e: Exception) {
++                    tmpFile.delete()
++                    throw e
++                }
++            }
++        }
++    }
++}
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavPrefs.kt b/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavPrefs.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavPrefs.kt
+@@ -0,0 +1,137 @@
++/*
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
++ */
++package org.fcitx.fcitx5.android.data.webdav
++
++import android.content.Context
++import android.content.SharedPreferences
++import android.os.Build
++import androidx.core.content.edit
++import org.fcitx.fcitx5.android.utils.appContext
++import java.text.SimpleDateFormat
++import java.util.Date
++import java.util.Locale
++
++data class WebDavConfig(
++    val serverUrl: String,
++    val username: String,
++    val password: String,
++    val remoteDir: String,
++    val deviceName: String,
++    val backupFilePrefix: String
++) {
++    val isConfigured: Boolean
++        get() = serverUrl.isNotBlank()
++
++    fun generateBackupFileName(timestamp: Long = System.currentTimeMillis()): String {
++        val safePrefix = sanitizeSegment(backupFilePrefix).ifEmpty { WebDavPrefs.DEFAULT_BACKUP_PREFIX }
++        val safeDevice = sanitizeSegment(deviceName).ifEmpty { WebDavPrefs.defaultDeviceName() }
++        val timeTag = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(timestamp))
++        return "${safePrefix}_${safeDevice}_${timeTag}.zip"
++    }
++
++    companion object {
++        private val unsafeChars = Regex("""[^A-Za-z0-9._-]+""")
++
++        fun sanitizeSegment(raw: String): String {
++            return raw.trim()
++                .replace(unsafeChars, "-")
++                .trim('-', '.', '_')
++        }
++    }
++}
++
++/**
++ * Stores WebDAV connection settings in a dedicated SharedPreferences file
++ * (`webdav_sync_prefs.xml`) that is excluded from user-data zip export/import,
++ * so credentials are never leaked into backup archives and restoring an older
++ * backup never overwrites the device's current WebDAV configuration.
++ */
++object WebDavPrefs {
++
++    const val PREFS_NAME = "webdav_sync_prefs"
++    const val PREFS_FILE_NAME = "$PREFS_NAME.xml"
++
++    private const val KEY_SERVER_URL = "server_url"
++    private const val KEY_USERNAME = "username"
++    private const val KEY_PASSWORD = "password"
++    private const val KEY_REMOTE_DIR = "remote_dir"
++    private const val KEY_DEVICE_NAME = "device_name"
++    private const val KEY_BACKUP_PREFIX = "backup_file_prefix"
++    private const val KEY_LAST_SYNC_TIME = "last_sync_time"
++    private const val KEY_LAST_SYNC_DIRECTION = "last_sync_direction"
++    private const val KEY_LAST_SYNC_FILE = "last_sync_file"
++
++    const val DEFAULT_REMOTE_DIR = "fcitx5-android"
++    const val DEFAULT_BACKUP_PREFIX = "fcitx5-android"
++
++    const val DIRECTION_UPLOAD = "upload"
++    const val DIRECTION_DOWNLOAD = "download"
++
++    fun defaultDeviceName(): String {
++        val model = Build.MODEL?.trim().orEmpty()
++        return WebDavConfig.sanitizeSegment(model).ifEmpty { "Android" }
++    }
++
++    private val prefs: SharedPreferences by lazy {
++        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
++    }
++
++    var serverUrl: String
++        get() = prefs.getString(KEY_SERVER_URL, "")?.trim().orEmpty()
++        set(value) = prefs.edit { putString(KEY_SERVER_URL, value.trim()) }
++
++    var username: String
++        get() = prefs.getString(KEY_USERNAME, "")?.trim().orEmpty()
++        set(value) = prefs.edit { putString(KEY_USERNAME, value.trim()) }
++
++    var password: String
++        get() = prefs.getString(KEY_PASSWORD, "").orEmpty()
++        set(value) = prefs.edit { putString(KEY_PASSWORD, value) }
++
++    var remoteDir: String
++        get() = prefs.getString(KEY_REMOTE_DIR, DEFAULT_REMOTE_DIR)?.trim().orEmpty()
++        set(value) = prefs.edit { putString(KEY_REMOTE_DIR, value.trim().trim('/')) }
++
++    var deviceName: String
++        get() = prefs.getString(KEY_DEVICE_NAME, null)
++            ?.trim()
++            ?.takeIf { it.isNotEmpty() }
++            ?: defaultDeviceName()
++        set(value) {
++            val cleaned = WebDavConfig.sanitizeSegment(value).ifEmpty { defaultDeviceName() }
++            prefs.edit { putString(KEY_DEVICE_NAME, cleaned) }
++        }
++
++    var backupFilePrefix: String
++        get() = prefs.getString(KEY_BACKUP_PREFIX, DEFAULT_BACKUP_PREFIX)
++            ?.trim()
++            ?.takeIf { it.isNotEmpty() }
++            ?: DEFAULT_BACKUP_PREFIX
++        set(value) {
++            val cleaned = WebDavConfig.sanitizeSegment(value).ifEmpty { DEFAULT_BACKUP_PREFIX }
++            prefs.edit { putString(KEY_BACKUP_PREFIX, cleaned) }
++        }
++
++    var lastSyncTime: Long
++        get() = prefs.getLong(KEY_LAST_SYNC_TIME, 0L)
++        set(value) = prefs.edit { putLong(KEY_LAST_SYNC_TIME, value) }
++
++    var lastSyncDirection: String
++        get() = prefs.getString(KEY_LAST_SYNC_DIRECTION, "").orEmpty()
++        set(value) = prefs.edit { putString(KEY_LAST_SYNC_DIRECTION, value) }
++
++    var lastSyncFile: String
++        get() = prefs.getString(KEY_LAST_SYNC_FILE, "").orEmpty()
++        set(value) = prefs.edit { putString(KEY_LAST_SYNC_FILE, value) }
++
++    fun getConfig(): WebDavConfig = WebDavConfig(
++        serverUrl = serverUrl,
++        username = username,
++        password = password,
++        remoteDir = remoteDir,
++        deviceName = deviceName,
++        backupFilePrefix = backupFilePrefix
++    )
++}
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavSyncManager.kt b/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavSyncManager.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavSyncManager.kt
+@@ -0,0 +1,133 @@
++/*
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
++ */
++package org.fcitx.fcitx5.android.data.webdav
++
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++import org.fcitx.fcitx5.android.R
++import org.fcitx.fcitx5.android.daemon.FcitxDaemon
++import org.fcitx.fcitx5.android.data.UserDataManager
++import org.fcitx.fcitx5.android.utils.appContext
++import org.fcitx.fcitx5.android.utils.errorRuntime
++import java.io.File
++import java.util.zip.ZipInputStream
++
++object WebDavSyncManager {
++
++    data class UploadResult(
++        val fileName: String,
++        val timestamp: Long
++    )
++
++    suspend fun testConnection(
++        config: WebDavConfig = WebDavPrefs.getConfig()
++    ): Result<List<WebDavClient.RemoteBackupItem>> {
++        if (!config.isConfigured) {
++            return Result.failure(IllegalStateException(appContext.getString(R.string.webdav_not_configured)))
++        }
++        return runCatching {
++            WebDavClient.testConnection(config).getOrThrow()
++            WebDavClient.listBackupFiles(config).getOrDefault(emptyList())
++        }
++    }
++
++    suspend fun listRemoteBackups(
++        config: WebDavConfig = WebDavPrefs.getConfig()
++    ): Result<List<WebDavClient.RemoteBackupItem>> {
++        if (!config.isConfigured) {
++            return Result.failure(IllegalStateException(appContext.getString(R.string.webdav_not_configured)))
++        }
++        return WebDavClient.listBackupFiles(config)
++    }
++
++    /**
++     * Flush Fcitx5 in-memory state via [saveFcitx], export user data to a temporary zip,
++     * and upload it as `<prefix>_<deviceName>_<yyyyMMdd-HHmmss>.zip`.
++     */
++    suspend fun uploadUserData(
++        saveFcitx: suspend () -> Unit,
++        config: WebDavConfig = WebDavPrefs.getConfig()
++    ): Result<UploadResult> {
++        if (!config.isConfigured) {
++            return Result.failure(IllegalStateException(appContext.getString(R.string.webdav_not_configured)))
++        }
++        return runCatching {
++            saveFcitx()
++            val timestamp = System.currentTimeMillis()
++            val fileName = config.generateBackupFileName(timestamp)
++            val tempFile = File.createTempFile("webdav_export_", ".zip", appContext.cacheDir)
++            try {
++                withContext(Dispatchers.IO) {
++                    tempFile.outputStream().use { out ->
++                        UserDataManager.export(out, timestamp).getOrThrow()
++                    }
++                }
++                WebDavClient.uploadFileWithName(config, fileName, tempFile).getOrThrow()
++                WebDavPrefs.lastSyncTime = timestamp
++                WebDavPrefs.lastSyncDirection = WebDavPrefs.DIRECTION_UPLOAD
++                WebDavPrefs.lastSyncFile = fileName
++                UploadResult(fileName = fileName, timestamp = timestamp)
++            } finally {
++                tempFile.delete()
++            }
++        }
++    }
++
++    /**
++     * Download the selected backup archive [fileName] from WebDAV, validate it contains
++     * `metadata.json`, then safely stop Fcitx5 and import user data. Restarts Fcitx5
++     * automatically if import fails after stopping the daemon.
++     */
++    suspend fun downloadAndImportUserData(
++        fileName: String,
++        config: WebDavConfig = WebDavPrefs.getConfig()
++    ): Result<UserDataManager.Metadata> {
++        if (!config.isConfigured) {
++            return Result.failure(IllegalStateException(appContext.getString(R.string.webdav_not_configured)))
++        }
++        return runCatching {
++            val tempFile = File.createTempFile("webdav_import_", ".zip", appContext.cacheDir)
++            var fcitxStopped = false
++            try {
++                WebDavClient.downloadFileByName(config, fileName, tempFile).getOrThrow()
++                val hasMetadata = withContext(Dispatchers.IO) {
++                    var found = false
++                    ZipInputStream(tempFile.inputStream().buffered()).use { zis ->
++                        while (true) {
++                            val entry = zis.nextEntry ?: break
++                            if (entry.name == "metadata.json") {
++                                found = true
++                                break
++                            }
++                        }
++                    }
++                    found
++                }
++                if (!hasMetadata) {
++                    errorRuntime(R.string.exception_user_data_metadata)
++                }
++
++                FcitxDaemon.stopFcitx()
++                fcitxStopped = true
++                val metadata = withContext(Dispatchers.IO) {
++                    tempFile.inputStream().buffered().use { input ->
++                        UserDataManager.import(input).getOrThrow()
++                    }
++                }
++                WebDavPrefs.lastSyncTime = System.currentTimeMillis()
++                WebDavPrefs.lastSyncDirection = WebDavPrefs.DIRECTION_DOWNLOAD
++                WebDavPrefs.lastSyncFile = fileName
++                metadata
++            } catch (e: Exception) {
++                if (fcitxStopped) {
++                    FcitxDaemon.startFcitx()
++                }
++                throw e
++            } finally {
++                tempFile.delete()
++            }
++        }
++    }
++}
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/FcitxInputMethodService.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/FcitxInputMethodService.kt
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/FcitxInputMethodService.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/FcitxInputMethodService.kt
+@@ -77,6 +77,7 @@
+ import org.fcitx.fcitx5.android.daemon.FcitxDaemon
+ import org.fcitx.fcitx5.android.data.InputFeedbacks
+ import org.fcitx.fcitx5.android.data.prefs.AppPrefs
++import org.fcitx.fcitx5.android.data.stats.TypingStatsManager
+ import org.fcitx.fcitx5.android.input.candidates.floating.FloatingCandidatesMode
+ import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
+ import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceProvider
+@@ -760,18 +761,56 @@
+             sendDownUpKeyEvents(keyCode)
+             return
+         }
++        val hasSelection = !ic.getSelectedText(0).isNullOrEmpty()
+         when (keyCode) {
+-            KeyEvent.KEYCODE_DPAD_LEFT,
+-            KeyEvent.KEYCODE_DPAD_RIGHT,
+-            KeyEvent.KEYCODE_DPAD_UP,
++            KeyEvent.KEYCODE_DPAD_LEFT -> {
++                // Prevent Android focusSearch from leaving the EditText when already at start (index 0)
++                if (!hasSelection) {
++                    val before = ic.getTextBeforeCursor(1, 0)
++                    if (before != null && before.isEmpty()) return
++                }
++                sendDownUpKeyEvents(keyCode)
++            }
++            KeyEvent.KEYCODE_DPAD_RIGHT -> {
++                if (!hasSelection) {
++                    val after = ic.getTextAfterCursor(1, 0)
++                    if (after != null && after.isEmpty()) return
++                }
++                sendDownUpKeyEvents(keyCode)
++            }
++            KeyEvent.KEYCODE_DPAD_UP -> {
++                if (!hasSelection) {
++                    val before = ic.getTextBeforeCursor(1, 0)
++                    if (before != null && before.isEmpty()) return
++                }
++                sendDownUpKeyEvents(keyCode)
++            }
+             KeyEvent.KEYCODE_DPAD_DOWN -> {
++                if (!hasSelection) {
++                    val after = ic.getTextAfterCursor(1, 0)
++                    if (after != null && after.isEmpty()) return
++                }
+                 sendDownUpKeyEvents(keyCode)
+             }
+         }
+     }
+ 
++    private fun isPasswordInputField(): Boolean {
++        val inputType = currentInputEditorInfo?.inputType ?: return false
++        val cls = inputType and InputType.TYPE_MASK_CLASS
++        val variation = inputType and InputType.TYPE_MASK_VARIATION
++        return (cls == InputType.TYPE_CLASS_TEXT && (
++            variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
++                variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
++                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
++            )) || (cls == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
++    }
++
+     fun commitText(text: String, cursor: Int = -1) {
+         val ic = currentInputConnection ?: return
++        if (!isPasswordInputField()) {
++            TypingStatsManager.recordCommit(text)
++        }
+         // when composing text equals commit content, finish composing text as-is
+         if (composing.isNotEmpty() && composingText.toString() == text) {
+             val c = if (cursor == -1) text.length else cursor
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/InputView.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/InputView.kt
 --- a/app/src/main/java/org/fcitx/fcitx5/android/input/InputView.kt
 +++ b/app/src/main/java/org/fcitx/fcitx5/android/input/InputView.kt
+@@ -751,7 +751,7 @@
+         val kWidth = if (keyboardView.width > 0) keyboardView.width else resolveFloatingWidth()
+         val kHeight = if (keyboardView.height > 0) keyboardView.height else {
+             // Default components height estimate
+-            resolveFloatingHeight() + dp(KawaiiBarComponent.HEIGHT) + keyboardBottomPaddingPx
++            resolveFloatingHeight() + dp(KawaiiBarComponent.currentHeightDp) + keyboardBottomPaddingPx
+         }
+         // Visual dimensions
+         val handleThickness = dp(6)
+@@ -825,7 +825,7 @@
+         val keyboardHeight = if (keyboardView.height > 0) {
+             keyboardView.height
+         } else {
+-            resolveFloatingHeight() + dp(KawaiiBarComponent.HEIGHT) + keyboardBottomPaddingPx
++            resolveFloatingHeight() + dp(KawaiiBarComponent.currentHeightDp) + keyboardBottomPaddingPx
+         }
+ 
+         val maxX = (containerWidth - keyboardWidth).coerceAtLeast(0)
 @@ -1404,12 +1404,12 @@
          }
          lastOneHandGapRefreshAt = now
@@ -19,7 +1093,15 @@ diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/InputView.kt b/app
          keyboard.setHorizontalGapScale(scale)
      }
  
-@@ -1907,6 +1907,7 @@
+@@ -1544,6 +1544,7 @@
+         keyboardSidePaddingLandscape,
+         keyboardBottomPadding,
+         keyboardBottomPaddingLandscape,
++        keyboardPrefs.candidateBarHeight,
+         textKeyboardLayoutProfile,
+         keyboardPrefs.splitKeyboardEnabled,
+         keyboardPrefs.splitKeyboardThreshold,
+@@ -1907,6 +1908,7 @@
          keyboardView.updateLayoutParams<ConstraintLayout.LayoutParams> {
              width = resolveFloatingWidth()
          }
@@ -27,7 +1109,7 @@ diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/InputView.kt b/app
          refreshKeyboardBounds()
          keyboardView.invalidateOutline()
          // Force layout pass to update positions
-@@ -2191,18 +2192,22 @@
+@@ -2191,18 +2193,22 @@
          updateOneHandHandleVisibility()
          updateKeyboardSize() // Add this to refresh padding/height based on new state
          updateOneHandGapScale(force = true)
@@ -57,7 +1139,29 @@ diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/InputView.kt b/app
      }
  
      private fun restoreFloatingAndOneHandState() {
-@@ -3176,6 +3181,13 @@
+@@ -2859,7 +2865,7 @@
+                 startOfParent()
+                 endOfParent()
+             })
+-            add(kawaiiBar.view, lParams(matchParent, dp(KawaiiBarComponent.HEIGHT)) {
++            add(kawaiiBar.view, lParams(matchParent, dp(KawaiiBarComponent.currentHeightDp)) {
+                 topOfParent()
+                 centerHorizontally()
+             })
+@@ -3110,6 +3116,12 @@
+             else -> keyboardHeightPx
+         }
+         windowManager.view.visibility = if (collapseKeyboardWindow) INVISIBLE else VISIBLE
++        val barHeightPx = dp(KawaiiBarComponent.currentHeightDp)
++        if (kawaiiBar.view.layoutParams?.height != barHeightPx) {
++            kawaiiBar.view.updateLayoutParams {
++                height = barHeightPx
++            }
++        }
+         windowManager.view.updateLayoutParams {
+             height = targetHeight
+         }
+@@ -3176,6 +3188,13 @@
                  startOfParent()
                  endOfParent()
              }
@@ -71,6 +1175,305 @@ diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/InputView.kt b/app
          } else {
              leftPaddingSpace.visibility = VISIBLE
              rightPaddingSpace.visibility = VISIBLE
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/action/ButtonAction.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/action/ButtonAction.kt
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/action/ButtonAction.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/action/ButtonAction.kt
+@@ -18,6 +18,7 @@
+ import org.fcitx.fcitx5.android.data.clipboard.ClipboardManager
+ import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+ import org.fcitx.fcitx5.android.input.FcitxInputMethodService
++import org.fcitx.fcitx5.android.input.dialog.QuickKeyboardSizeDialog
+ import org.fcitx.fcitx5.android.input.clipboard.ClipboardWindow
+ import org.fcitx.fcitx5.android.input.dialog.AddMoreInputMethodsPrompt
+ import org.fcitx.fcitx5.android.input.dialog.InputMethodPickerDialog
+@@ -166,7 +167,8 @@
+             InputMethodOptionsAction,
+             ReloadConfigAction,
+             VirtualKeyboardAction,
+-            OneHandedKeyboardAction
++            OneHandedKeyboardAction,
++            QuickKeyboardSizeAction
+         )
+ 
+         /**
+@@ -735,3 +737,32 @@
+         })
+     }
+ }
++
++
++data object QuickKeyboardSizeAction : ButtonAction() {
++    override val id = "quick_keyboard_size"
++    override val defaultIcon = R.drawable.ic_baseline_tune_24
++    override val defaultLabelRes = R.string.quick_adjust_keyboard_size
++
++    override fun execute(
++        context: Context,
++        service: FcitxInputMethodService,
++        fcitx: FcitxConnection,
++        windowManager: InputWindowManager,
++        view: View?,
++        onActionComplete: (() -> Unit)?
++    ) {
++        service.showDialog(QuickKeyboardSizeDialog.build(context, service))
++        onActionComplete?.invoke()
++    }
++
++    override fun onLongPress(
++        context: Context,
++        service: FcitxInputMethodService,
++        fcitx: FcitxConnection,
++        windowManager: InputWindowManager,
++        view: View
++    ) {
++        service.inputView?.enterAdjustingMode()
++    }
++}
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/bar/KawaiiBarComponent.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/bar/KawaiiBarComponent.kt
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/bar/KawaiiBarComponent.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/bar/KawaiiBarComponent.kt
+@@ -862,9 +862,8 @@
+         service.inputView?.requestBlurRefresh()
+     }
+ 
+-    private val suggestionSize by lazy {
+-        Size(ViewGroup.LayoutParams.WRAP_CONTENT, context.dp(HEIGHT))
+-    }
++    private val suggestionSize: Size
++        get() = Size(ViewGroup.LayoutParams.WRAP_CONTENT, context.dp(currentHeightDp))
+ 
+     private val directExecutor by lazy {
+         Executor { it.run() }
+@@ -923,6 +922,9 @@
+ 
+     companion object {
+         const val HEIGHT = 40
++
++        val currentHeightDp: Int
++            get() = AppPrefs.getInstance().keyboard.candidateBarHeight.getValue().coerceIn(28, 72)
+     }
+ 
+     private fun updateButtonsState() {
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/candidates/CandidateItemUi.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/candidates/CandidateItemUi.kt
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/candidates/CandidateItemUi.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/candidates/CandidateItemUi.kt
+@@ -11,6 +11,8 @@
+ import androidx.core.text.buildSpannedString
+ import androidx.core.text.color
+ import org.fcitx.fcitx5.android.core.CandidateWord
++import android.util.TypedValue
++import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+ import org.fcitx.fcitx5.android.data.theme.Theme
+ import org.fcitx.fcitx5.android.input.AutoScaleTextView
+ import org.fcitx.fcitx5.android.input.font.FontProviders
+@@ -31,22 +33,37 @@
+     private val font: Typeface? = null
+ ) : Ui {
+ 
++    private var appliedFontSizeSp = -1f
++
++    private fun resolveCandidateFontSizeSp(): Float {
++        val prefSize = AppPrefs.getInstance().keyboard.candidateBarFontSize.getValue()
++        return if (prefSize != 20) {
++            prefSize.toFloat()
++        } else {
++            FontProviders.getFontSize("cand_font", 20f)
++        }
++    }
++
+     private val text = view(::AutoScaleTextView) {
+         scaleMode = AutoScaleTextView.Mode.Proportional
+-        // Use configured font size with fallback to default (20f)
+-        val fontSize = org.fcitx.fcitx5.android.input.font.FontProviders.getFontSize(
+-            "cand_font", 20f
+-        )
+-        textSize = fontSize
+         isSingleLine = true
+         gravity = gravityCenter
+         setTextColor(theme.candidateTextColor)
+     }
+ 
+     init {
++        applyConfiguredFontSize()
+         applyConfiguredTypeface()
+     }
+ 
++    fun applyConfiguredFontSize() {
++        val targetSp = resolveCandidateFontSizeSp()
++        if (appliedFontSizeSp != targetSp) {
++            appliedFontSizeSp = targetSp
++            text.setTextSize(TypedValue.COMPLEX_UNIT_SP, targetSp)
++        }
++    }
++
+     private val normalBackground = pressHighlightDrawable(theme.keyPressHighlightColor)
+ 
+     private val activeBackground = GradientDrawable().apply {
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/candidates/expanded/PagingCandidateViewAdapter.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/candidates/expanded/PagingCandidateViewAdapter.kt
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/candidates/expanded/PagingCandidateViewAdapter.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/candidates/expanded/PagingCandidateViewAdapter.kt
+@@ -54,7 +54,7 @@
+ 
+     override fun onBindViewHolder(holder: CandidateViewHolder, position: Int) {
+         refreshCandidateFontIfNeeded()
+-        holder.ui.applyConfiguredTypeface(candFont)
++        holder.ui.applyConfiguredFontSize()
+         val candidate = getItem(position) ?: CandidateWord.Empty
+         holder.update(position + offset, candidate)
+     }
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/candidates/horizontal/HorizontalCandidateViewAdapter.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/candidates/horizontal/HorizontalCandidateViewAdapter.kt
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/candidates/horizontal/HorizontalCandidateViewAdapter.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/candidates/horizontal/HorizontalCandidateViewAdapter.kt
+@@ -105,6 +105,7 @@
+     @CallSuper
+     override fun onBindViewHolder(holder: CandidateViewHolder, position: Int) {
+         refreshCandidateFontIfNeeded()
++        holder.ui.applyConfiguredFontSize()
+         holder.ui.applyConfiguredTypeface(candFont)
+         holder.ui.setActive(position == activeIndex)
+         holder.update(position + indexOffset, candidates[position])
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/dialog/QuickKeyboardSizeDialog.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/dialog/QuickKeyboardSizeDialog.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/dialog/QuickKeyboardSizeDialog.kt
+@@ -0,0 +1,137 @@
++/*
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
++ */
++package org.fcitx.fcitx5.android.input.dialog
++
++import android.app.AlertDialog
++import android.content.Context
++import android.content.res.Configuration
++import android.view.Gravity
++import android.widget.LinearLayout
++import android.widget.SeekBar
++import android.widget.TextView
++import org.fcitx.fcitx5.android.R
++import org.fcitx.fcitx5.android.data.prefs.AppPrefs
++import org.fcitx.fcitx5.android.input.FcitxInputMethodService
++import splitties.dimensions.dp
++
++/**
++ * Quick live adjuster dialog for keyboard height (%), horizontal side padding (dp),
++ * and bottom padding (dp). Changes apply immediately via [AppPrefs.Keyboard] listeners.
++ */
++object QuickKeyboardSizeDialog {
++
++    fun build(context: Context, service: FcitxInputMethodService): AlertDialog {
++        val prefs = AppPrefs.getInstance().keyboard
++        val isLandscape =
++            context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
++
++        val heightPref = if (isLandscape) prefs.keyboardHeightPercentLandscape else prefs.keyboardHeightPercent
++        val sidePref = if (isLandscape) prefs.keyboardSidePaddingLandscape else prefs.keyboardSidePadding
++        val bottomPref = if (isLandscape) prefs.keyboardBottomPaddingLandscape else prefs.keyboardBottomPadding
++
++        val root = LinearLayout(context).apply {
++            orientation = LinearLayout.VERTICAL
++            val padH = context.dp(20)
++            val padV = context.dp(12)
++            setPadding(padH, padV, padH, padV)
++        }
++
++        val seekBars = mutableListOf<Triple<SeekBar, Int, Int>>()
++
++        fun addSlider(
++            labelRes: Int,
++            unit: String,
++            min: Int,
++            max: Int,
++            initial: Int,
++            defaultValue: Int,
++            onChanged: (Int) -> Unit
++        ) {
++            val header = LinearLayout(context).apply {
++                orientation = LinearLayout.HORIZONTAL
++                gravity = Gravity.CENTER_VERTICAL
++            }
++            val titleView = TextView(context).apply {
++                setText(labelRes)
++                textSize = 14f
++                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
++            }
++            val valueView = TextView(context).apply {
++                text = "$initial $unit"
++                textSize = 14f
++            }
++            header.addView(titleView)
++            header.addView(valueView)
++            root.addView(header)
++
++            val seekBar = SeekBar(context).apply {
++                this.max = max - min
++                progress = (initial - min).coerceIn(0, max - min)
++                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
++                    override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
++                        val value = min + progress
++                        valueView.text = "$value $unit"
++                        if (fromUser) {
++                            onChanged(value)
++                        }
++                    }
++
++                    override fun onStartTrackingTouch(sb: SeekBar?) = Unit
++                    override fun onStopTrackingTouch(sb: SeekBar?) = Unit
++                })
++            }
++            val sbParams = LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.MATCH_PARENT,
++                LinearLayout.LayoutParams.WRAP_CONTENT
++            ).apply {
++                topMargin = context.dp(4)
++                bottomMargin = context.dp(12)
++            }
++            root.addView(seekBar, sbParams)
++            seekBars += Triple(seekBar, min, defaultValue)
++        }
++
++        addSlider(
++            labelRes = R.string.quick_adjust_keyboard_height,
++            unit = "%",
++            min = 10,
++            max = 90,
++            initial = heightPref.getValue(),
++            defaultValue = heightPref.defaultValue
++        ) { heightPref.setValue(it) }
++
++        addSlider(
++            labelRes = R.string.quick_adjust_side_padding,
++            unit = "dp",
++            min = 0,
++            max = 240,
++            initial = sidePref.getValue(),
++            defaultValue = sidePref.defaultValue
++        ) { sidePref.setValue(it) }
++
++        addSlider(
++            labelRes = R.string.quick_adjust_bottom_padding,
++            unit = "dp",
++            min = 0,
++            max = 240,
++            initial = bottomPref.getValue(),
++            defaultValue = bottomPref.defaultValue
++        ) { bottomPref.setValue(it) }
++
++        return AlertDialog.Builder(context)
++            .setTitle(R.string.quick_adjust_keyboard_size)
++            .setView(root)
++            .setPositiveButton(android.R.string.ok, null)
++            .setNeutralButton(R.string.quick_adjust_visual_drag) { _, _ ->
++                service.inputView?.enterAdjustingMode()
++            }
++            .setNegativeButton(R.string.reset) { _, _ ->
++                heightPref.setValue(heightPref.defaultValue)
++                sidePref.setValue(sidePref.defaultValue)
++                bottomPref.setValue(bottomPref.defaultValue)
++            }
++            .create()
++    }
++}
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/BaseKeyboard.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/BaseKeyboard.kt
 --- a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/BaseKeyboard.kt
 +++ b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/BaseKeyboard.kt
@@ -94,7 +1497,7 @@ diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/BaseKeybo
              cachedRows.containers
          } else {
              val built = rows.map { row ->
-@@ -1119,63 +1125,40 @@
+@@ -1119,63 +1125,46 @@
                  spaceKeys.add(this)
                  swipeEnabled = spaceSwipeMoveCursor.getValue()
                  swipeRepeatEnabled = true
@@ -145,14 +1548,19 @@ diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/BaseKeybo
 -                                        true
 -                                    } else {
 -                                        false
--                                    }
 +                            if (countY != 0) {
-+                                val sym =
-+                                    if (countY > 0) FcitxKeyMapping.FcitxKey_Down else FcitxKeyMapping.FcitxKey_Up
-+                                val action = KeyAction.SymAction(KeySym(sym), KeyStates.Virtual)
-+                                repeat(countY.absoluteValue) {
-+                                    onAction(action)
-+                                    if (hapticOnRepeat) InputFeedbacks.hapticFeedback(view)
++                                // During pinyin/preedit composition, Up/Down is unhandled by preedit
++                                // and falls through to the host editor, which moves selection and
++                                // triggers fcitx reset() — making candidates disappear. Consume the
++                                // gesture without forwarding Up/Down while composing.
++                                if (!composing) {
++                                    val sym =
++                                        if (countY > 0) FcitxKeyMapping.FcitxKey_Down else FcitxKeyMapping.FcitxKey_Up
++                                    val action = KeyAction.SymAction(KeySym(sym), KeyStates.Virtual)
++                                    repeat(countY.absoluteValue) {
++                                        onAction(action)
++                                        if (hapticOnRepeat) InputFeedbacks.hapticFeedback(view)
+                                     }
                                  }
 -                                SwipeAxis.Y -> {
 -                                    if (countY != 0) {
@@ -179,7 +1587,7 @@ diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/BaseKeybo
                              onAction(KeyAction.VoiceInputHoldEnd)
                              false
                          }
-@@ -1875,14 +1858,49 @@
+@@ -1875,14 +1864,49 @@
      override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
          super.onSizeChanged(w, h, oldw, oldh)
  
@@ -325,499 +1733,306 @@ diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/KeyView.k
      }
  
      fun refreshAltTextLayout() {
-diff --git a/app/src/main/java/org/fcitx/fcitx5/android/data/UserDataManager.kt b/app/src/main/java/org/fcitx/fcitx5/android/data/UserDataManager.kt
---- a/app/src/main/java/org/fcitx/fcitx5/android/data/UserDataManager.kt
-+++ b/app/src/main/java/org/fcitx/fcitx5/android/data/UserDataManager.kt
-@@ -9,6 +9,7 @@
- import kotlinx.serialization.json.Json
- import kotlinx.serialization.json.encodeToStream
- import org.fcitx.fcitx5.android.R
-+import org.fcitx.fcitx5.android.data.webdav.WebDavPrefs
- import org.fcitx.fcitx5.android.utils.Const
- import org.fcitx.fcitx5.android.utils.appContext
- import org.fcitx.fcitx5.android.utils.errorRuntime
-@@ -83,6 +84,8 @@
-             }
-             if (!f.isFile) return@forEach
-             val mappedRelated = when {
-+                // Never export WebDAV credentials into backup archives
-+                f.name == WebDavPrefs.PREFS_FILE_NAME -> return@forEach
-                 f.name == currentPrefsFileName ->
-                     related.substring(0, related.length - f.name.length) + canonicalPrefsFileName
-                 // Skip other variants' preferences files to avoid confusion on import.
-@@ -169,6 +172,9 @@
-         // Copy files, renaming the exported package-specific file to current package name
-         source.listFiles()?.forEach { sourceFile ->
-             when {
-+                sourceFile.name == WebDavPrefs.PREFS_FILE_NAME -> {
-+                    // Preserve local WebDAV configuration across restores
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/preedit/PreeditComponent.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/preedit/PreeditComponent.kt
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/preedit/PreeditComponent.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/preedit/PreeditComponent.kt
+@@ -6,11 +6,17 @@
+ 
+ import android.view.View
+ import org.fcitx.fcitx5.android.core.FcitxEvent
++import org.fcitx.fcitx5.android.core.FcitxKeyMapping
++import org.fcitx.fcitx5.android.core.KeyStates
++import org.fcitx.fcitx5.android.core.KeySym
++import org.fcitx.fcitx5.android.data.InputFeedbacks
+ import org.fcitx.fcitx5.android.data.theme.Theme
+ import org.fcitx.fcitx5.android.data.theme.ThemeManager
+ import org.fcitx.fcitx5.android.input.broadcast.InputBroadcastReceiver
+ import org.fcitx.fcitx5.android.input.dependency.context
++import org.fcitx.fcitx5.android.input.dependency.inputMethodService
+ import org.fcitx.fcitx5.android.input.dependency.theme
++import kotlin.math.absoluteValue
+ import org.mechdancer.dependency.Dependent
+ import org.mechdancer.dependency.UniqueComponent
+ import org.mechdancer.dependency.manager.ManagedHandler
+@@ -23,6 +29,7 @@
+     ManagedHandler by managedHandler() {
+ 
+     private val context by manager.context()
++    private val service by manager.inputMethodService()
+     private val theme by manager.theme()
+ 
+     /**
+@@ -42,6 +49,19 @@
+             // TODO make it customizable
+             root.alpha = 0.8f
+             root.visibility = View.INVISIBLE
++            onCursorMoveRequest = { steps ->
++                if (steps != 0) {
++                    InputFeedbacks.hapticFeedback(root)
++                    val sym = KeySym(
++                        if (steps > 0) FcitxKeyMapping.FcitxKey_Right else FcitxKeyMapping.FcitxKey_Left
++                    )
++                    service.postFcitxJob {
++                        repeat(steps.absoluteValue) {
++                            sendKey(sym, KeyStates.Virtual)
++                        }
++                    }
 +                }
-                 sourceFile == exportedPrefsFile -> {
-                     sourceFile.copyTo(File(target, "${currentPkgName}_preferences.xml"), overwrite = true)
-                 }
-diff --git a/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavPrefs.kt b/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavPrefs.kt
-new file mode 100644
---- /dev/null
-+++ b/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavPrefs.kt
-@@ -0,0 +1,98 @@
-+/*
-+ * SPDX-License-Identifier: LGPL-2.1-or-later
-+ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
-+ */
-+package org.fcitx.fcitx5.android.data.webdav
-+
-+import android.content.Context
-+import android.content.SharedPreferences
-+import androidx.core.content.edit
-+import org.fcitx.fcitx5.android.utils.appContext
-+
-+data class WebDavConfig(
-+    val serverUrl: String,
-+    val username: String,
-+    val password: String,
-+    val remoteDir: String,
-+    val backupFileName: String
-+) {
-+    val isConfigured: Boolean
-+        get() = serverUrl.isNotBlank() && backupFileName.isNotBlank()
-+}
-+
-+/**
-+ * Stores WebDAV connection settings in a dedicated SharedPreferences file
-+ * (`webdav_sync_prefs.xml`) that is excluded from user-data zip export/import,
-+ * so credentials are never leaked into backup archives and restoring an older
-+ * backup never overwrites the device's current WebDAV configuration.
-+ */
-+object WebDavPrefs {
-+
-+    const val PREFS_NAME = "webdav_sync_prefs"
-+    const val PREFS_FILE_NAME = "$PREFS_NAME.xml"
-+
-+    private const val KEY_SERVER_URL = "server_url"
-+    private const val KEY_USERNAME = "username"
-+    private const val KEY_PASSWORD = "password"
-+    private const val KEY_REMOTE_DIR = "remote_dir"
-+    private const val KEY_BACKUP_FILE_NAME = "backup_file_name"
-+    private const val KEY_LAST_SYNC_TIME = "last_sync_time"
-+    private const val KEY_LAST_SYNC_DIRECTION = "last_sync_direction"
-+
-+    const val DEFAULT_REMOTE_DIR = "fcitx5-android"
-+    const val DEFAULT_BACKUP_FILE_NAME = "fcitx5-android-backup.zip"
-+
-+    const val DIRECTION_UPLOAD = "upload"
-+    const val DIRECTION_DOWNLOAD = "download"
-+
-+    private val prefs: SharedPreferences by lazy {
-+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-+    }
-+
-+    var serverUrl: String
-+        get() = prefs.getString(KEY_SERVER_URL, "")?.trim().orEmpty()
-+        set(value) = prefs.edit { putString(KEY_SERVER_URL, value.trim()) }
-+
-+    var username: String
-+        get() = prefs.getString(KEY_USERNAME, "")?.trim().orEmpty()
-+        set(value) = prefs.edit { putString(KEY_USERNAME, value.trim()) }
-+
-+    var password: String
-+        get() = prefs.getString(KEY_PASSWORD, "").orEmpty()
-+        set(value) = prefs.edit { putString(KEY_PASSWORD, value) }
-+
-+    var remoteDir: String
-+        get() = prefs.getString(KEY_REMOTE_DIR, DEFAULT_REMOTE_DIR)?.trim().orEmpty()
-+        set(value) = prefs.edit { putString(KEY_REMOTE_DIR, value.trim().trim('/')) }
-+
-+    var backupFileName: String
-+        get() = prefs.getString(KEY_BACKUP_FILE_NAME, DEFAULT_BACKUP_FILE_NAME)
-+            ?.trim()
-+            ?.takeIf { it.isNotEmpty() }
-+            ?: DEFAULT_BACKUP_FILE_NAME
-+        set(value) {
-+            val cleaned = value.trim().substringAfterLast('/')
-+            val normalized = when {
-+                cleaned.isEmpty() -> DEFAULT_BACKUP_FILE_NAME
-+                cleaned.endsWith(".zip", ignoreCase = true) -> cleaned
-+                else -> "$cleaned.zip"
 +            }
-+            prefs.edit { putString(KEY_BACKUP_FILE_NAME, normalized) }
+         }
+     }
+ 
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/preedit/PreeditUi.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/preedit/PreeditUi.kt
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/preedit/PreeditUi.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/preedit/PreeditUi.kt
+@@ -11,8 +11,12 @@
+ import android.text.Spanned
+ import android.text.SpannedString
+ import android.text.style.DynamicDrawableSpan
++import android.annotation.SuppressLint
++import android.view.MotionEvent
+ import android.view.View
++import android.view.ViewConfiguration
+ import android.widget.TextView
++import kotlin.math.abs
+ import androidx.annotation.ColorInt
+ import androidx.core.text.buildSpannedString
+ import org.fcitx.fcitx5.android.core.FcitxEvent
+@@ -57,7 +61,69 @@
+         typeface = FontProviders.resolveTypeface("preedit_font", typeface)
+     }
+ 
+-    private val upView = createTextView()
++    var onCursorMoveRequest: ((steps: Int) -> Unit)? = null
++
++    private var lastAuxUpLength = 0
++    private var lastPreeditText = ""
++    private var lastPreeditCursor = -1
++    private var insertedCursorOffset = -1
++
++    @SuppressLint("ClickableViewAccessibility")
++    private val upView = createTextView().apply {
++        val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop
++        var downX = 0f
++        var downY = 0f
++        setOnTouchListener { v, event ->
++            val callback = onCursorMoveRequest ?: return@setOnTouchListener false
++            if (lastPreeditText.isEmpty()) return@setOnTouchListener false
++            when (event.actionMasked) {
++                MotionEvent.ACTION_DOWN -> {
++                    downX = event.x
++                    downY = event.y
++                    true
++                }
++                MotionEvent.ACTION_UP -> {
++                    if (abs(event.x - downX) <= touchSlop && abs(event.y - downY) <= touchSlop) {
++                        val tv = v as? TextView ?: return@setOnTouchListener true
++                        val textLayout = tv.layout ?: return@setOnTouchListener true
++                        val relX = (event.x - tv.totalPaddingLeft + tv.scrollX).coerceAtLeast(0f)
++                        val relY = (event.y - tv.totalPaddingTop + tv.scrollY)
++                            .coerceIn(0f, (textLayout.height - 1).coerceAtLeast(0).toFloat())
++                        val line = textLayout.getLineForVertical(relY.toInt())
++                        var rawOffset = textLayout.getOffsetForHorizontal(line, relX)
++                        // Account for the visual '|' CursorSpan inserted at insertedCursorOffset
++                        if (insertedCursorOffset >= 0 && rawOffset > insertedCursorOffset) {
++                            rawOffset -= 1
++                        }
++                        val targetIndex = (rawOffset - lastAuxUpLength).coerceIn(0, lastPreeditText.length)
++                        val currentIndex = if (lastPreeditCursor in 0..lastPreeditText.length) {
++                            lastPreeditCursor
++                        } else {
++                            lastPreeditText.length
++                        }
++                        if (targetIndex != currentIndex) {
++                            val start = minOf(currentIndex, targetIndex)
++                            val end = maxOf(currentIndex, targetIndex)
++                            val segment = lastPreeditText.substring(start, end)
++                            // Fcitx5 pinyin inserts spaces between syllables that Left/Right skips over
++                            var nonSpaceCodePoints = 0
++                            var i = 0
++                            while (i < segment.length) {
++                                val cp = segment.codePointAt(i)
++                                if (cp != ' '.code) nonSpaceCodePoints++
++                                i += Character.charCount(cp)
++                            }
++                            val stepCount = if (nonSpaceCodePoints > 0) nonSpaceCodePoints else 1
++                            val signedSteps = if (targetIndex > currentIndex) stepCount else -stepCount
++                            callback(signedSteps)
++                        }
++                    }
++                    true
++                }
++                else -> true
++            }
 +        }
-+
-+    var lastSyncTime: Long
-+        get() = prefs.getLong(KEY_LAST_SYNC_TIME, 0L)
-+        set(value) = prefs.edit { putLong(KEY_LAST_SYNC_TIME, value) }
-+
-+    var lastSyncDirection: String
-+        get() = prefs.getString(KEY_LAST_SYNC_DIRECTION, "").orEmpty()
-+        set(value) = prefs.edit { putString(KEY_LAST_SYNC_DIRECTION, value) }
-+
-+    fun getConfig(): WebDavConfig = WebDavConfig(
-+        serverUrl = serverUrl,
-+        username = username,
-+        password = password,
-+        remoteDir = remoteDir,
-+        backupFileName = backupFileName
-+    )
-+}
-diff --git a/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavClient.kt b/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavClient.kt
-new file mode 100644
---- /dev/null
-+++ b/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavClient.kt
-@@ -0,0 +1,231 @@
-+/*
-+ * SPDX-License-Identifier: LGPL-2.1-or-later
-+ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
-+ */
-+package org.fcitx.fcitx5.android.data.webdav
-+
-+import kotlinx.coroutines.Dispatchers
-+import kotlinx.coroutines.withContext
-+import okhttp3.Credentials
-+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-+import okhttp3.MediaType.Companion.toMediaType
-+import okhttp3.OkHttpClient
-+import okhttp3.Request
-+import okhttp3.RequestBody.Companion.asRequestBody
-+import okhttp3.RequestBody.Companion.toRequestBody
-+import java.io.File
-+import java.io.IOException
-+import java.util.concurrent.TimeUnit
-+
-+object WebDavClient {
-+
-+    data class RemoteFileInfo(
-+        val contentLength: Long?,
-+        val lastModified: String?
-+    )
-+
-+    private val xmlMediaType = "application/xml; charset=utf-8".toMediaType()
-+    private val zipMediaType = "application/zip".toMediaType()
-+
-+    private const val PROPFIND_BODY =
-+        """<?xml version="1.0" encoding="utf-8"?>
-+<d:propfind xmlns:d="DAV:">
-+  <d:prop>
-+    <d:getlastmodified/>
-+    <d:getcontentlength/>
-+    <d:resourcetype/>
-+  </d:prop>
-+</d:propfind>"""
-+
-+    private val client: OkHttpClient by lazy {
-+        OkHttpClient.Builder()
-+            .connectTimeout(15, TimeUnit.SECONDS)
-+            .readTimeout(60, TimeUnit.SECONDS)
-+            .writeTimeout(60, TimeUnit.SECONDS)
-+            .followRedirects(true)
-+            .followSslRedirects(true)
-+            .build()
 +    }
-+
-+    private val contentLengthRegex =
-+        Regex("""<[^:>]*:?getcontentlength[^>]*>\s*(\d+)\s*</[^:>]*:?getcontentlength>""", RegexOption.IGNORE_CASE)
-+    private val lastModifiedRegex =
-+        Regex("""<[^:>]*:?getlastmodified[^>]*>\s*([^<]+?)\s*</[^:>]*:?getlastmodified>""", RegexOption.IGNORE_CASE)
-+
-+    private fun normalizeBaseUrl(rawUrl: String): String {
-+        val trimmed = rawUrl.trim().trimEnd('/')
-+        if (trimmed.isEmpty()) throw IOException("WebDAV URL is empty")
-+        val withScheme = if (trimmed.startsWith("http://", ignoreCase = true) ||
-+            trimmed.startsWith("https://", ignoreCase = true)
-+        ) {
-+            trimmed
+ 
+     private val downView = createTextView()
+ 
+@@ -116,19 +182,27 @@
+         val downString = inputPanel.auxDown.toSpannedString(activeBkg)
+         val hasUp = upString.isNotEmpty()
+         val hasDown = downString.isNotEmpty()
++        lastAuxUpLength = inputPanel.auxUp.length
++        lastPreeditText = inputPanel.preedit.strings.joinToString("")
++        lastPreeditCursor = inputPanel.preedit.cursor
+         visible = hasUp || hasDown
+         if (!visible) {
++            insertedCursorOffset = -1
+             updateTextView(upView, "", false)
+             updateTextView(downView, "", false)
+             return
+         }
+         val upStringWithCursor = if (upCursor < 0 || upCursor == upString.length) {
++            insertedCursorOffset = -1
+             upString
+-        } else buildSpannedString {
+-            if (upCursor > 0) append(upString, 0, upCursor)
+-            append('|')
+-            setSpan(cursorSpan, upCursor, upCursor + 1, Spanned.SPAN_INCLUSIVE_EXCLUSIVE)
+-            append(upString, upCursor, upString.length)
 +        } else {
-+            "https://$trimmed"
-+        }
-+        val parsed = withScheme.toHttpUrlOrNull()
-+            ?: throw IOException("Invalid WebDAV URL: $rawUrl")
-+        return parsed.toString().trimEnd('/')
-+    }
-+
-+    private fun buildDirSegments(remoteDir: String): List<String> =
-+        remoteDir.split('/').map { it.trim() }.filter { it.isNotEmpty() && it != "." && it != ".." }
-+
-+    private fun buildUrl(baseUrl: String, segments: List<String>, trailingSlash: Boolean = false): String {
-+        val builder = baseUrl.toHttpUrlOrNull()?.newBuilder()
-+            ?: throw IOException("Invalid WebDAV URL: $baseUrl")
-+        segments.forEach { builder.addPathSegment(it) }
-+        val built = builder.build().toString()
-+        return if (trailingSlash && !built.endsWith("/")) "$built/" else built
-+    }
-+
-+    private fun Request.Builder.applyAuth(config: WebDavConfig): Request.Builder {
-+        if (config.username.isNotEmpty() || config.password.isNotEmpty()) {
-+            header("Authorization", Credentials.basic(config.username, config.password, Charsets.UTF_8))
-+        }
-+        return this
-+    }
-+
-+    private fun formatHttpError(action: String, code: Int, message: String): IOException {
-+        return IOException("$action failed: HTTP $code ${message.trim()}".trim())
-+    }
-+
-+    suspend fun testConnection(config: WebDavConfig): Result<Unit> = withContext(Dispatchers.IO) {
-+        runCatching {
-+            val baseUrl = normalizeBaseUrl(config.serverUrl)
-+            val propfindReq = Request.Builder()
-+                .url("$baseUrl/")
-+                .applyAuth(config)
-+                .header("Depth", "0")
-+                .method("PROPFIND", PROPFIND_BODY.toRequestBody(xmlMediaType))
-+                .build()
-+            client.newCall(propfindReq).execute().use { resp ->
-+                if (resp.isSuccessful || resp.code == 207) {
-+                    return@runCatching
-+                }
-+                if (resp.code == 401 || resp.code == 403) {
-+                    throw formatHttpError("WebDAV auth", resp.code, resp.message)
-+                }
-+                // Some WebDAV servers disallow PROPFIND at root but accept OPTIONS
-+                val optionsReq = Request.Builder()
-+                    .url("$baseUrl/")
-+                    .applyAuth(config)
-+                    .method("OPTIONS", null)
-+                    .build()
-+                client.newCall(optionsReq).execute().use { optResp ->
-+                    if (!optResp.isSuccessful) {
-+                        throw formatHttpError("WebDAV connection", optResp.code, optResp.message)
-+                    }
-+                }
++            insertedCursorOffset = upCursor
++            buildSpannedString {
++                if (upCursor > 0) append(upString, 0, upCursor)
++                append('|')
++                setSpan(cursorSpan, upCursor, upCursor + 1, Spanned.SPAN_INCLUSIVE_EXCLUSIVE)
++                append(upString, upCursor, upString.length)
 +            }
-+        }
-+    }
+         }
+         updateTextView(upView, upStringWithCursor, hasUp)
+         updateTextView(downView, downString, hasDown)
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/MainActivity.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/MainActivity.kt
+--- a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/MainActivity.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/MainActivity.kt
+@@ -9,7 +9,11 @@
+ import android.content.pm.PackageManager
+ import android.os.Build
+ import android.os.Bundle
++import android.view.MotionEvent
++import android.view.View
++import android.view.ViewConfiguration
+ import android.view.ViewGroup
++import kotlin.math.abs
+ import androidx.activity.enableEdgeToEdge
+ import androidx.activity.viewModels
+ import androidx.appcompat.app.AlertDialog
+@@ -27,6 +31,7 @@
+ import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+ import org.fcitx.fcitx5.android.databinding.ActivityMainBinding
+ import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
++import org.fcitx.fcitx5.android.ui.main.settings.theme.AppUiThemeHelper
+ import org.fcitx.fcitx5.android.ui.setup.SetupActivity
+ import org.fcitx.fcitx5.android.utils.navigateWithAnim
+ import org.fcitx.fcitx5.android.utils.parcelable
+@@ -40,11 +45,19 @@
+ 
+     private lateinit var navController: NavController
+     private lateinit var shareReceiveManager: ShareReceiveManager
++    private var navHostContainer: View? = null
 +
-+    suspend fun ensureDirectory(config: WebDavConfig): Result<Unit> = withContext(Dispatchers.IO) {
-+        runCatching {
-+            val baseUrl = normalizeBaseUrl(config.serverUrl)
-+            val segments = buildDirSegments(config.remoteDir)
-+            if (segments.isEmpty()) return@runCatching
-+            val current = mutableListOf<String>()
-+            for (segment in segments) {
-+                current.add(segment)
-+                val dirUrl = buildUrl(baseUrl, current, trailingSlash = true)
-+                val req = Request.Builder()
-+                    .url(dirUrl)
-+                    .applyAuth(config)
-+                    .method("MKCOL", ByteArray(0).toRequestBody(null))
-+                    .build()
-+                client.newCall(req).execute().use { resp ->
-+                    // 201 Created: created now
-+                    // 200/204/301/405/409: directory already exists on various WebDAV servers
-+                    when (resp.code) {
-+                        200, 201, 204, 301, 405, 409 -> Unit
-+                        401, 403 -> throw formatHttpError("MKCOL", resp.code, resp.message)
-+                        else -> if (!resp.isSuccessful) {
-+                            throw formatHttpError("MKCOL", resp.code, resp.message)
-+                        }
++    private var swipeStartX = 0f
++    private var swipeStartY = 0f
++    private var swipeTracking = false
++    private var swipeDragging = false
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
++        AppUiThemeHelper.applyToActivity(this)
+         super.onCreate(savedInstanceState)
+         enableEdgeToEdge()
+         val binding = ActivityMainBinding.inflate(layoutInflater)
++        navHostContainer = binding.navHostFragment
+         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, windowInsets ->
+             val statusBars = windowInsets.getInsets(WindowInsetsCompat.Type.statusBars())
+             val navBars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars())
+@@ -101,6 +114,56 @@
+         processIntent(intent, null)
+     }
+ 
++    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
++        if (AppUiThemeHelper.swipeBackEnabled && ::navController.isInitialized) {
++            val canGoBack = navController.previousBackStackEntry != null ||
++                onBackPressedDispatcher.hasEnabledCallbacks()
++            if (canGoBack) {
++                val edgeSlop = dp(28).toFloat()
++                val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
++                val container = navHostContainer
++                when (ev.actionMasked) {
++                    MotionEvent.ACTION_DOWN -> {
++                        swipeStartX = ev.rawX
++                        swipeStartY = ev.rawY
++                        swipeTracking = swipeStartX <= edgeSlop
++                        swipeDragging = false
 +                    }
-+                }
-+            }
-+        }
-+    }
-+
-+    suspend fun statBackupFile(config: WebDavConfig): Result<RemoteFileInfo?> = withContext(Dispatchers.IO) {
-+        runCatching {
-+            val baseUrl = normalizeBaseUrl(config.serverUrl)
-+            val segments = buildDirSegments(config.remoteDir) + config.backupFileName
-+            val fileUrl = buildUrl(baseUrl, segments, trailingSlash = false)
-+            val req = Request.Builder()
-+                .url(fileUrl)
-+                .applyAuth(config)
-+                .header("Depth", "0")
-+                .method("PROPFIND", PROPFIND_BODY.toRequestBody(xmlMediaType))
-+                .build()
-+            client.newCall(req).execute().use { resp ->
-+                when {
-+                    resp.code == 404 -> null
-+                    resp.isSuccessful || resp.code == 207 -> {
-+                        val body = resp.body?.string().orEmpty()
-+                        val length = contentLengthRegex.find(body)?.groupValues?.getOrNull(1)?.toLongOrNull()
-+                        val modified = lastModifiedRegex.find(body)?.groupValues?.getOrNull(1)
-+                        RemoteFileInfo(contentLength = length, lastModified = modified)
-+                    }
-+                    else -> throw formatHttpError("PROPFIND", resp.code, resp.message)
-+                }
-+            }
-+        }
-+    }
-+
-+    suspend fun uploadFile(config: WebDavConfig, localFile: File): Result<Unit> = withContext(Dispatchers.IO) {
-+        runCatching {
-+            ensureDirectory(config).getOrThrow()
-+            val baseUrl = normalizeBaseUrl(config.serverUrl)
-+            val segments = buildDirSegments(config.remoteDir) + config.backupFileName
-+            val fileUrl = buildUrl(baseUrl, segments, trailingSlash = false)
-+            val req = Request.Builder()
-+                .url(fileUrl)
-+                .applyAuth(config)
-+                .put(localFile.asRequestBody(zipMediaType))
-+                .build()
-+            client.newCall(req).execute().use { resp ->
-+                if (!resp.isSuccessful) {
-+                    throw formatHttpError("PUT", resp.code, resp.message)
-+                }
-+            }
-+        }
-+    }
-+
-+    suspend fun downloadFile(config: WebDavConfig, destFile: File): Result<Unit> = withContext(Dispatchers.IO) {
-+        runCatching {
-+            val baseUrl = normalizeBaseUrl(config.serverUrl)
-+            val segments = buildDirSegments(config.remoteDir) + config.backupFileName
-+            val fileUrl = buildUrl(baseUrl, segments, trailingSlash = false)
-+            val req = Request.Builder()
-+                .url(fileUrl)
-+                .applyAuth(config)
-+                .get()
-+                .build()
-+            client.newCall(req).execute().use { resp ->
-+                if (!resp.isSuccessful) {
-+                    throw formatHttpError("GET", resp.code, resp.message)
-+                }
-+                val body = resp.body ?: throw IOException("Empty response body from WebDAV server")
-+                val tmpFile = File(destFile.parentFile, "${destFile.name}.part")
-+                try {
-+                    body.byteStream().use { input ->
-+                        tmpFile.outputStream().buffered().use { output ->
-+                            input.copyTo(output)
-+                        }
-+                    }
-+                    if (destFile.exists()) destFile.delete()
-+                    if (!tmpFile.renameTo(destFile)) {
-+                        tmpFile.copyTo(destFile, overwrite = true)
-+                        tmpFile.delete()
-+                    }
-+                } catch (e: Exception) {
-+                    tmpFile.delete()
-+                    throw e
-+                }
-+            }
-+        }
-+    }
-+}
-diff --git a/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavSyncManager.kt b/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavSyncManager.kt
-new file mode 100644
---- /dev/null
-+++ b/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavSyncManager.kt
-@@ -0,0 +1,115 @@
-+/*
-+ * SPDX-License-Identifier: LGPL-2.1-or-later
-+ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
-+ */
-+package org.fcitx.fcitx5.android.data.webdav
-+
-+import kotlinx.coroutines.Dispatchers
-+import kotlinx.coroutines.withContext
-+import org.fcitx.fcitx5.android.R
-+import org.fcitx.fcitx5.android.daemon.FcitxDaemon
-+import org.fcitx.fcitx5.android.data.UserDataManager
-+import org.fcitx.fcitx5.android.utils.appContext
-+import org.fcitx.fcitx5.android.utils.errorRuntime
-+import java.io.File
-+import java.util.zip.ZipInputStream
-+
-+object WebDavSyncManager {
-+
-+    suspend fun testConnection(config: WebDavConfig = WebDavPrefs.getConfig()): Result<WebDavClient.RemoteFileInfo?> {
-+        if (!config.isConfigured) {
-+            return Result.failure(IllegalStateException(appContext.getString(R.string.webdav_not_configured)))
-+        }
-+        return runCatching {
-+            WebDavClient.testConnection(config).getOrThrow()
-+            WebDavClient.statBackupFile(config).getOrNull()
-+        }
-+    }
-+
-+    /**
-+     * Flush Fcitx5 in-memory state via [saveFcitx], export user data to a temporary zip,
-+     * and upload it to the configured WebDAV server.
-+     */
-+    suspend fun uploadUserData(
-+        saveFcitx: suspend () -> Unit,
-+        config: WebDavConfig = WebDavPrefs.getConfig()
-+    ): Result<Long> {
-+        if (!config.isConfigured) {
-+            return Result.failure(IllegalStateException(appContext.getString(R.string.webdav_not_configured)))
-+        }
-+        return runCatching {
-+            saveFcitx()
-+            val timestamp = System.currentTimeMillis()
-+            val tempFile = File.createTempFile("webdav_export_", ".zip", appContext.cacheDir)
-+            try {
-+                withContext(Dispatchers.IO) {
-+                    tempFile.outputStream().use { out ->
-+                        UserDataManager.export(out, timestamp).getOrThrow()
-+                    }
-+                }
-+                WebDavClient.uploadFile(config, tempFile).getOrThrow()
-+                WebDavPrefs.lastSyncTime = timestamp
-+                WebDavPrefs.lastSyncDirection = WebDavPrefs.DIRECTION_UPLOAD
-+                timestamp
-+            } finally {
-+                tempFile.delete()
-+            }
-+        }
-+    }
-+
-+    /**
-+     * Download the backup archive from WebDAV, validate it contains `metadata.json`,
-+     * then safely stop Fcitx5 and import user data. Restarts Fcitx5 automatically if
-+     * import fails after stopping the daemon.
-+     */
-+    suspend fun downloadAndImportUserData(
-+        config: WebDavConfig = WebDavPrefs.getConfig()
-+    ): Result<UserDataManager.Metadata> {
-+        if (!config.isConfigured) {
-+            return Result.failure(IllegalStateException(appContext.getString(R.string.webdav_not_configured)))
-+        }
-+        return runCatching {
-+            val tempFile = File.createTempFile("webdav_import_", ".zip", appContext.cacheDir)
-+            var fcitxStopped = false
-+            try {
-+                // Download and validate zip archive BEFORE stopping Fcitx5
-+                WebDavClient.downloadFile(config, tempFile).getOrThrow()
-+                val hasMetadata = withContext(Dispatchers.IO) {
-+                    var found = false
-+                    ZipInputStream(tempFile.inputStream().buffered()).use { zis ->
-+                        while (true) {
-+                            val entry = zis.nextEntry ?: break
-+                            if (entry.name == "metadata.json") {
-+                                found = true
-+                                break
++                    MotionEvent.ACTION_MOVE -> {
++                        if (swipeTracking) {
++                            val dx = ev.rawX - swipeStartX
++                            val dy = abs(ev.rawY - swipeStartY)
++                            if (!swipeDragging && dx > touchSlop && dx > dy * 1.5f) {
++                                swipeDragging = true
++                            }
++                            if (swipeDragging && container != null) {
++                                container.translationX = dx.coerceAtLeast(0f) * 0.45f
++                                return true
 +                            }
 +                        }
 +                    }
-+                    found
-+                }
-+                if (!hasMetadata) {
-+                    errorRuntime(R.string.exception_user_data_metadata)
-+                }
-+
-+                // Stop Fcitx5 before overwriting local user data files
-+                FcitxDaemon.stopFcitx()
-+                fcitxStopped = true
-+                val metadata = withContext(Dispatchers.IO) {
-+                    tempFile.inputStream().buffered().use { input ->
-+                        UserDataManager.import(input).getOrThrow()
++                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
++                        if (swipeDragging && container != null) {
++                            val dx = ev.rawX - swipeStartX
++                            val triggerDistance = (container.width * 0.25f).coerceAtLeast(dp(72).toFloat())
++                            container.animate().translationX(0f).setDuration(150L).start()
++                            val shouldPop = ev.actionMasked == MotionEvent.ACTION_UP && dx >= triggerDistance
++                            swipeTracking = false
++                            swipeDragging = false
++                            if (shouldPop) {
++                                onBackPressedDispatcher.onBackPressed()
++                            }
++                            return true
++                        }
++                        swipeTracking = false
++                        swipeDragging = false
 +                    }
 +                }
-+                WebDavPrefs.lastSyncTime = System.currentTimeMillis()
-+                WebDavPrefs.lastSyncDirection = WebDavPrefs.DIRECTION_DOWNLOAD
-+                metadata
-+            } catch (e: Exception) {
-+                if (fcitxStopped) {
-+                    FcitxDaemon.startFcitx()
-+                }
-+                throw e
-+            } finally {
-+                tempFile.delete()
 +            }
 +        }
++        return super.dispatchTouchEvent(ev)
 +    }
-+}
++
+     override fun onSupportNavigateUp(): Boolean {
+         // prevent navigate up when child fragment has enabled `OnBackPressedCallback`
+         if (onBackPressedDispatcher.hasEnabledCallbacks()) {
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/MainFragment.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/MainFragment.kt
+--- a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/MainFragment.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/MainFragment.kt
+@@ -86,6 +86,11 @@
+             }
+             addCategory("Android") {
+                 addDestinationPreference(
++                    R.string.app_ui_appearance,
++                    R.drawable.ic_baseline_palette_24,
++                    SettingsRoute.AppTheme
++                )
++                addDestinationPreference(
+                     R.string.theme,
+                     R.drawable.ic_baseline_palette_24,
+                     SettingsRoute.Theme
+@@ -119,6 +124,11 @@
+                     SettingsRoute.Plugin
+                 )
+                 addDestinationPreference(
++                    R.string.typing_stats,
++                    R.drawable.ic_baseline_list_alt_24,
++                    SettingsRoute.TypingStats
++                )
++                addDestinationPreference(
+                     R.string.advanced,
+                     R.drawable.ic_baseline_more_horiz_24,
+                     SettingsRoute.Advanced
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/SettingsRoute.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/SettingsRoute.kt
 --- a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/SettingsRoute.kt
 +++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/SettingsRoute.kt
-@@ -31,6 +31,7 @@
+@@ -31,9 +31,12 @@
  import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardGroupFragment
  import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardSettingsFragment
  import org.fcitx.fcitx5.android.ui.main.settings.behavior.SymbolSettingsFragment
@@ -825,22 +2040,39 @@ diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/Setting
  import org.fcitx.fcitx5.android.ui.main.settings.global.GlobalConfigFragment
  import org.fcitx.fcitx5.android.ui.main.settings.im.InputMethodConfigFragment
  import org.fcitx.fcitx5.android.ui.main.settings.im.InputMethodListFragment
-@@ -95,6 +96,9 @@
++import org.fcitx.fcitx5.android.ui.main.settings.stats.TypingStatsFragment
++import org.fcitx.fcitx5.android.ui.main.settings.theme.AppThemeSettingsFragment
+ import org.fcitx.fcitx5.android.ui.main.settings.theme.ThemeFragment
+ import org.fcitx.fcitx5.android.utils.AppUtil
+ import org.fcitx.fcitx5.android.utils.config.ConfigDescriptor
+@@ -95,6 +98,15 @@
      data object Advanced : SettingsRoute()
  
      @Serializable
 +    data object WebDavSync : SettingsRoute()
 +
 +    @Serializable
++    data object AppTheme : SettingsRoute()
++
++    @Serializable
++    data object TypingStats : SettingsRoute()
++
++    @Serializable
      data object Developer : SettingsRoute()
  
      @Serializable
-@@ -251,6 +255,9 @@
+@@ -251,6 +263,15 @@
              fragment<AdvancedSettingsFragment, Advanced> {
                  label = ctx.getString(R.string.advanced)
              }
 +            fragment<WebDavSyncFragment, WebDavSync> {
 +                label = ctx.getString(R.string.webdav_sync)
++            }
++            fragment<AppThemeSettingsFragment, AppTheme> {
++                label = ctx.getString(R.string.app_ui_appearance)
++            }
++            fragment<TypingStatsFragment, TypingStats> {
++                label = ctx.getString(R.string.typing_stats)
 +            }
              fragment<DeveloperFragment, Developer> {
                  label = ctx.getString(R.string.developer)
@@ -876,11 +2108,22 @@ diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavio
 +        }
      }
  }
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/KeyboardGroupFragment.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/KeyboardGroupFragment.kt
+--- a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/KeyboardGroupFragment.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/KeyboardGroupFragment.kt
+@@ -324,6 +324,7 @@
+             GROUP_TOOLBAR to setOf(
+                 "expand_toolbar_by_default", "toolbar_manually_toggled",
+                 "inline_suggestions", "toolbar_num_row_on_password",
++                "candidate_bar_height", "candidate_bar_font_size",
+                 "horizontal_candidate_style", "expanded_candidate_style",
+                 "expanded_candidate_grid_span_count_portrait",
+                 "show_voice_input_button", "preferred_voice_input",
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/WebDavSyncFragment.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/WebDavSyncFragment.kt
 new file mode 100644
 --- /dev/null
 +++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/WebDavSyncFragment.kt
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,353 @@
 +/*
 + * SPDX-License-Identifier: LGPL-2.1-or-later
 + * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
@@ -889,15 +2132,17 @@ new file mode 100644
 +
 +import android.os.Bundle
 +import android.text.InputType
++import android.text.format.Formatter
 +import android.widget.EditText
 +import android.widget.FrameLayout
-+import androidx.appcompat.app.AlertDialog
 +import androidx.fragment.app.activityViewModels
 +import androidx.lifecycle.lifecycleScope
 +import androidx.preference.Preference
++import com.google.android.material.dialog.MaterialAlertDialogBuilder
 +import kotlinx.coroutines.delay
 +import kotlinx.coroutines.launch
 +import org.fcitx.fcitx5.android.R
++import org.fcitx.fcitx5.android.data.webdav.WebDavClient
 +import org.fcitx.fcitx5.android.data.webdav.WebDavPrefs
 +import org.fcitx.fcitx5.android.data.webdav.WebDavSyncManager
 +import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
@@ -919,7 +2164,8 @@ new file mode 100644
 +    private lateinit var usernamePref: Preference
 +    private lateinit var passwordPref: Preference
 +    private lateinit var remoteDirPref: Preference
-+    private lateinit var backupFileNamePref: Preference
++    private lateinit var deviceNamePref: Preference
++    private lateinit var backupPrefixPref: Preference
 +    private lateinit var syncStatusPref: Preference
 +
 +    override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
@@ -1002,24 +2248,43 @@ new file mode 100644
 +                }
 +                addPreference(remoteDirPref)
 +
-+                backupFileNamePref = Preference(ctx).apply {
++                deviceNamePref = Preference(ctx).apply {
 +                    isSingleLineTitle = false
 +                    isIconSpaceReserved = false
-+                    setTitle(R.string.webdav_backup_filename)
++                    setTitle(R.string.webdav_device_name)
 +                    setOnPreferenceClickListener {
 +                        showTextInputDialog(
-+                            titleRes = R.string.webdav_backup_filename,
-+                            hintRes = R.string.webdav_backup_filename_hint,
-+                            initialValue = WebDavPrefs.backupFileName,
++                            titleRes = R.string.webdav_device_name,
++                            hintRes = R.string.webdav_device_name_hint,
++                            initialValue = WebDavPrefs.deviceName,
 +                            inputType = InputType.TYPE_CLASS_TEXT
 +                        ) { value ->
-+                            WebDavPrefs.backupFileName = value
++                            WebDavPrefs.deviceName = value
 +                            refreshSummaries()
 +                        }
 +                        true
 +                    }
 +                }
-+                addPreference(backupFileNamePref)
++                addPreference(deviceNamePref)
++
++                backupPrefixPref = Preference(ctx).apply {
++                    isSingleLineTitle = false
++                    isIconSpaceReserved = false
++                    setTitle(R.string.webdav_backup_prefix)
++                    setOnPreferenceClickListener {
++                        showTextInputDialog(
++                            titleRes = R.string.webdav_backup_prefix,
++                            hintRes = R.string.webdav_backup_prefix_hint,
++                            initialValue = WebDavPrefs.backupFilePrefix,
++                            inputType = InputType.TYPE_CLASS_TEXT
++                        ) { value ->
++                            WebDavPrefs.backupFilePrefix = value
++                            refreshSummaries()
++                        }
++                        true
++                    }
++                }
++                addPreference(backupPrefixPref)
 +
 +                addPreference(R.string.webdav_test_connection) {
 +                    testWebDavConnection()
@@ -1046,7 +2311,7 @@ new file mode 100644
 +                    R.string.webdav_download_user_data,
 +                    R.string.webdav_download_user_data_summary
 +                ) {
-+                    confirmDownloadFromWebDav()
++                    pickBackupAndRestore()
 +                }
 +            }
 +        }
@@ -1059,18 +2324,21 @@ new file mode 100644
 +        usernamePref.summary = WebDavPrefs.username.ifEmpty { notSet }
 +        passwordPref.summary = if (WebDavPrefs.password.isEmpty()) notSet else "••••••••"
 +        remoteDirPref.summary = WebDavPrefs.remoteDir.ifEmpty { "/" }
-+        backupFileNamePref.summary = WebDavPrefs.backupFileName
++        deviceNamePref.summary = WebDavPrefs.deviceName
++        backupPrefixPref.summary = "${WebDavPrefs.backupFilePrefix}_${WebDavPrefs.deviceName}_YYYYMMDD-HHMMSS.zip"
 +
 +        val lastTime = WebDavPrefs.lastSyncTime
 +        syncStatusPref.summary = if (lastTime <= 0L) {
 +            getString(R.string.webdav_never_synced)
 +        } else {
 +            val formattedTime = formatDateTime(lastTime)
-+            when (WebDavPrefs.lastSyncDirection) {
++            val fileSuffix = WebDavPrefs.lastSyncFile.takeIf { it.isNotEmpty() }?.let { "\n$it" }.orEmpty()
++            val base = when (WebDavPrefs.lastSyncDirection) {
 +                WebDavPrefs.DIRECTION_UPLOAD -> getString(R.string.webdav_last_sync_upload, formattedTime)
 +                WebDavPrefs.DIRECTION_DOWNLOAD -> getString(R.string.webdav_last_sync_download, formattedTime)
 +                else -> formattedTime
 +            }
++            base + fileSuffix
 +        }
 +    }
 +
@@ -1095,7 +2363,7 @@ new file mode 100644
 +            setPadding(horizontalPadding, verticalPadding, horizontalPadding, 0)
 +            addView(editText)
 +        }
-+        AlertDialog.Builder(ctx)
++        MaterialAlertDialogBuilder(ctx)
 +            .setTitle(titleRes)
 +            .setView(container)
 +            .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -1109,12 +2377,9 @@ new file mode 100644
 +        val ctx = requireContext()
 +        lifecycleScope.withLoadingDialog(ctx) {
 +            WebDavSyncManager.testConnection()
-+                .onSuccess { remoteInfo ->
-+                    val message = if (remoteInfo != null) {
-+                        val sizeText = remoteInfo.contentLength?.let { bytes ->
-+                            android.text.format.Formatter.formatShortFileSize(ctx, bytes)
-+                        } ?: "?"
-+                        getString(R.string.webdav_test_success_with_backup, sizeText)
++                .onSuccess { backups ->
++                    val message = if (backups.isNotEmpty()) {
++                        getString(R.string.webdav_test_success_count, backups.size)
 +                    } else {
 +                        getString(R.string.webdav_test_success)
 +                    }
@@ -1135,32 +2400,67 @@ new file mode 100644
 +                        save()
 +                    }
 +                }
-+            ).onSuccess { timestamp ->
++            ).onSuccess { result ->
 +                refreshSummaries()
-+                ctx.toast(getString(R.string.webdav_upload_success, formatDateTime(timestamp)))
++                ctx.toast(getString(R.string.webdav_upload_success, result.fileName))
 +            }.onFailure { e ->
 +                ctx.toast(getString(R.string.webdav_upload_failed, e.localizedMessage ?: e.toString()))
 +            }
 +        }
 +    }
 +
-+    private fun confirmDownloadFromWebDav() {
++    private fun pickBackupAndRestore() {
 +        val ctx = requireContext()
-+        AlertDialog.Builder(ctx)
-+            .setIconAttribute(android.R.attr.alertDialogIcon)
-+            .setTitle(R.string.webdav_download_user_data)
-+            .setMessage(R.string.confirm_webdav_download_user_data)
-+            .setPositiveButton(android.R.string.ok) { _, _ ->
-+                downloadFromWebDav()
++        lifecycleScope.withLoadingDialog(ctx) {
++            WebDavSyncManager.listRemoteBackups()
++                .onSuccess { backups ->
++                    if (backups.isEmpty()) {
++                        ctx.toast(getString(R.string.webdav_no_remote_backups))
++                        return@onSuccess
++                    }
++                    showBackupPickerDialog(backups)
++                }
++                .onFailure { e ->
++                    ctx.toast(getString(R.string.webdav_list_failed, e.localizedMessage ?: e.toString()))
++                }
++        }
++    }
++
++    private fun showBackupPickerDialog(backups: List<WebDavClient.RemoteBackupItem>) {
++        val ctx = requireContext()
++        val labels = backups.map { item ->
++            val meta = buildList {
++                item.contentLength?.let { add(Formatter.formatShortFileSize(ctx, it)) }
++                item.lastModified?.takeIf { it.isNotBlank() }?.let { add(it) }
++            }.joinToString(" · ")
++            if (meta.isNotEmpty()) "${item.fileName}\n$meta" else item.fileName
++        }.toTypedArray()
++
++        MaterialAlertDialogBuilder(ctx)
++            .setTitle(R.string.webdav_select_backup)
++            .setItems(labels) { _, which ->
++                confirmDownloadFromWebDav(backups[which].fileName)
 +            }
 +            .setNegativeButton(android.R.string.cancel, null)
 +            .show()
 +    }
 +
-+    private fun downloadFromWebDav() {
++    private fun confirmDownloadFromWebDav(fileName: String) {
++        val ctx = requireContext()
++        MaterialAlertDialogBuilder(ctx)
++            .setTitle(R.string.webdav_download_user_data)
++            .setMessage(getString(R.string.confirm_webdav_download_selected, fileName))
++            .setPositiveButton(android.R.string.ok) { _, _ ->
++                downloadFromWebDav(fileName)
++            }
++            .setNegativeButton(android.R.string.cancel, null)
++            .show()
++    }
++
++    private fun downloadFromWebDav(fileName: String) {
 +        val ctx = requireContext()
 +        lifecycleScope.withLoadingDialog(ctx) {
-+            WebDavSyncManager.downloadAndImportUserData()
++            WebDavSyncManager.downloadAndImportUserData(fileName)
 +                .onSuccess { metadata ->
 +                    refreshSummaries()
 +                    AppUtil.showRestartNotification(ctx)
@@ -1177,50 +2477,990 @@ new file mode 100644
 +        }
 +    }
 +}
-diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
---- a/app/src/main/res/values/strings.xml
-+++ b/app/src/main/res/values/strings.xml
-@@ -405,6 +405,36 @@
-     <string name="exception_user_data_package_name_mismatch">User data does not match current application (found: %1$s)</string>
-     <string name="user_data_imported">User data on %1$s has been imported, restarting…</string>
-     <string name="confirm_import_user_data">Import user data would override local settings and input history, and requires restarting the App for changes to take effect. Proceed?</string>
-+    <string name="webdav_sync">WebDAV sync</string>
-+    <string name="webdav_sync_summary">Sync user data backup with a WebDAV server</string>
-+    <string name="webdav_server_settings">Server settings</string>
-+    <string name="webdav_server_url">Server URL</string>
-+    <string name="webdav_server_url_hint">e.g. https://dav.jianguoyun.com/dav/</string>
-+    <string name="webdav_username">Username</string>
-+    <string name="webdav_password">Password</string>
-+    <string name="webdav_password_hint">Password or app-specific password</string>
-+    <string name="webdav_remote_dir">Remote directory</string>
-+    <string name="webdav_remote_dir_hint">e.g. fcitx5-android</string>
-+    <string name="webdav_backup_filename">Backup file name</string>
-+    <string name="webdav_backup_filename_hint">e.g. fcitx5-android-backup.zip</string>
-+    <string name="webdav_not_set">Not set</string>
-+    <string name="webdav_not_configured">Please configure WebDAV server URL first</string>
-+    <string name="webdav_test_connection">Test connection</string>
-+    <string name="webdav_test_success">Connected to WebDAV server (no remote backup yet)</string>
-+    <string name="webdav_test_success_with_backup">Connected to WebDAV server (remote backup found: %1$s)</string>
-+    <string name="webdav_test_failed">Connection failed: %1$s</string>
-+    <string name="webdav_sync_actions">Data sync</string>
-+    <string name="webdav_last_sync">Last sync</string>
-+    <string name="webdav_never_synced">Never synced</string>
-+    <string name="webdav_last_sync_upload">Uploaded at %1$s</string>
-+    <string name="webdav_last_sync_download">Restored at %1$s</string>
-+    <string name="webdav_upload_user_data">Upload user data to WebDAV</string>
-+    <string name="webdav_upload_user_data_summary">Export current settings, dictionaries, and user data to WebDAV</string>
-+    <string name="webdav_upload_success">Uploaded user data (%1$s)</string>
-+    <string name="webdav_upload_failed">Upload failed: %1$s</string>
-+    <string name="webdav_download_user_data">Download &amp; restore from WebDAV</string>
-+    <string name="webdav_download_user_data_summary">Download backup from WebDAV and overwrite local user data</string>
-+    <string name="confirm_webdav_download_user_data">Downloading and restoring user data from WebDAV will override local settings and input history, and requires restarting the App for changes to take effect. Proceed?</string>
-     <string name="restart_channel">App restart</string>
-     <string name="restart_notify_msg">App has been restarted, click here to open</string>
-     <string name="i_do_not_need_it">I don\'t need it</string>
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/stats/TypingStatsFragment.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/stats/TypingStatsFragment.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/stats/TypingStatsFragment.kt
+@@ -0,0 +1,306 @@
++/*
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
++ */
++package org.fcitx.fcitx5.android.ui.main.settings.stats
++
++import android.graphics.Typeface
++import android.os.Bundle
++import android.view.Gravity
++import android.view.LayoutInflater
++import android.view.View
++import android.view.ViewGroup
++import android.widget.LinearLayout
++import android.widget.ProgressBar
++import android.widget.ScrollView
++import android.widget.TextView
++import androidx.fragment.app.Fragment
++import com.google.android.material.button.MaterialButton
++import com.google.android.material.card.MaterialCardView
++import com.google.android.material.color.MaterialColors
++import com.google.android.material.dialog.MaterialAlertDialogBuilder
++import com.google.android.material.materialswitch.MaterialSwitch
++import org.fcitx.fcitx5.android.R
++import org.fcitx.fcitx5.android.data.stats.TypingStatsManager
++import org.fcitx.fcitx5.android.utils.applyNavBarInsetsBottomPadding
++import org.fcitx.fcitx5.android.utils.toast
++import splitties.dimensions.dp
++
++class TypingStatsFragment : Fragment() {
++
++    private lateinit var todayCharsValue: TextView
++    private lateinit var weekCharsValue: TextView
++    private lateinit var totalCharsValue: TextView
++    private lateinit var totalCommitsValue: TextView
++    private lateinit var wordCloudView: WordCloudView
++    private lateinit var topWordsContainer: LinearLayout
++
++    override fun onCreateView(
++        inflater: LayoutInflater,
++        container: ViewGroup?,
++        savedInstanceState: Bundle?
++    ): View {
++        val ctx = requireContext()
++        val scroll = ScrollView(ctx).apply {
++            isFillViewport = true
++            applyNavBarInsetsBottomPadding()
++        }
++
++        val root = LinearLayout(ctx).apply {
++            orientation = LinearLayout.VERTICAL
++            val pad = ctx.dp(16)
++            setPadding(pad, pad, pad, pad)
++        }
++
++        // Toggle card
++        val toggleCard = createCard(ctx)
++        val toggleRow = LinearLayout(ctx).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++            val p = ctx.dp(16)
++            setPadding(p, ctx.dp(12), p, ctx.dp(12))
++        }
++        val toggleLabelCol = LinearLayout(ctx).apply {
++            orientation = LinearLayout.VERTICAL
++            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
++        }
++        toggleLabelCol.addView(TextView(ctx).apply {
++            setText(R.string.typing_stats_enable)
++            textSize = 16f
++            setTypeface(typeface, Typeface.BOLD)
++        })
++        toggleLabelCol.addView(TextView(ctx).apply {
++            setText(R.string.typing_stats_enable_summary)
++            textSize = 13f
++            alpha = 0.75f
++        })
++        val enableSwitch = MaterialSwitch(ctx).apply {
++            isChecked = TypingStatsManager.enabled
++            setOnCheckedChangeListener { _, checked ->
++                TypingStatsManager.enabled = checked
++            }
++        }
++        toggleRow.addView(toggleLabelCol)
++        toggleRow.addView(enableSwitch)
++        toggleCard.addView(toggleRow)
++        root.addView(toggleCard, cardParams(ctx))
++
++        // Summary 2x2 metrics grid
++        val row1 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
++        val (todayCard, todayVal) = createMetricCard(ctx, R.string.typing_stats_today_chars)
++        val (weekCard, weekVal) = createMetricCard(ctx, R.string.typing_stats_week_chars)
++        todayCharsValue = todayVal
++        weekCharsValue = weekVal
++        row1.addView(todayCard, metricParams(ctx, endMargin = ctx.dp(6)))
++        row1.addView(weekCard, metricParams(ctx, startMargin = ctx.dp(6)))
++        root.addView(row1, cardParams(ctx))
++
++        val row2 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
++        val (totalCard, totalVal) = createMetricCard(ctx, R.string.typing_stats_total_chars)
++        val (commitsCard, commitsVal) = createMetricCard(ctx, R.string.typing_stats_total_commits)
++        totalCharsValue = totalVal
++        totalCommitsValue = commitsVal
++        row2.addView(totalCard, metricParams(ctx, endMargin = ctx.dp(6)))
++        row2.addView(commitsCard, metricParams(ctx, startMargin = ctx.dp(6)))
++        root.addView(row2, cardParams(ctx))
++
++        // Word Cloud Card
++        val cloudCard = createCard(ctx)
++        val cloudCol = LinearLayout(ctx).apply {
++            orientation = LinearLayout.VERTICAL
++            val p = ctx.dp(16)
++            setPadding(p, p, p, p)
++        }
++        cloudCol.addView(TextView(ctx).apply {
++            setText(R.string.typing_stats_word_cloud)
++            textSize = 16f
++            setTypeface(typeface, Typeface.BOLD)
++        })
++        wordCloudView = WordCloudView(ctx)
++        cloudCol.addView(
++            wordCloudView,
++            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ctx.dp(260)).apply {
++                topMargin = ctx.dp(8)
++            }
++        )
++        cloudCard.addView(cloudCol)
++        root.addView(cloudCard, cardParams(ctx))
++
++        // Top Words Card
++        val topCard = createCard(ctx)
++        val topCol = LinearLayout(ctx).apply {
++            orientation = LinearLayout.VERTICAL
++            val p = ctx.dp(16)
++            setPadding(p, p, p, p)
++        }
++        topCol.addView(TextView(ctx).apply {
++            setText(R.string.typing_stats_top_words)
++            textSize = 16f
++            setTypeface(typeface, Typeface.BOLD)
++        })
++        topWordsContainer = LinearLayout(ctx).apply {
++            orientation = LinearLayout.VERTICAL
++        }
++        topCol.addView(
++            topWordsContainer,
++            LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.MATCH_PARENT,
++                LinearLayout.LayoutParams.WRAP_CONTENT
++            ).apply { topMargin = ctx.dp(8) }
++        )
++        topCard.addView(topCol)
++        root.addView(topCard, cardParams(ctx))
++
++        // Clear button
++        val clearBtn = MaterialButton(
++            ctx,
++            null,
++            com.google.android.material.R.attr.materialButtonOutlinedStyle
++        ).apply {
++            setText(R.string.typing_stats_clear)
++            setOnClickListener {
++                MaterialAlertDialogBuilder(ctx)
++                    .setTitle(R.string.typing_stats_clear)
++                    .setMessage(R.string.typing_stats_clear_confirm)
++                    .setPositiveButton(android.R.string.ok) { _, _ ->
++                        TypingStatsManager.clearAll()
++                        refreshData()
++                        ctx.toast(getString(R.string.typing_stats_cleared))
++                    }
++                    .setNegativeButton(android.R.string.cancel, null)
++                    .show()
++            }
++        }
++        root.addView(
++            clearBtn,
++            LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.MATCH_PARENT,
++                LinearLayout.LayoutParams.WRAP_CONTENT
++            ).apply { topMargin = ctx.dp(4) }
++        )
++
++        scroll.addView(root)
++        refreshData()
++        return scroll
++    }
++
++    override fun onResume() {
++        super.onResume()
++        refreshData()
++    }
++
++    private fun refreshData() {
++        val ctx = context ?: return
++        val snap = TypingStatsManager.getSnapshot()
++        todayCharsValue.text = TypingStatsManager.getTodayChars(snap).toString()
++        weekCharsValue.text = TypingStatsManager.getLast7DaysChars(snap).toString()
++        totalCharsValue.text = snap.totalChars.toString()
++        totalCommitsValue.text = snap.totalCommits.toString()
++
++        wordCloudView.setWords(snap.wordFreq)
++
++        topWordsContainer.removeAllViews()
++        val topList = snap.wordFreq.entries.sortedByDescending { it.value }.take(20)
++        if (topList.isEmpty()) {
++            topWordsContainer.addView(TextView(ctx).apply {
++                setText(R.string.typing_stats_empty_cloud)
++                textSize = 13f
++                alpha = 0.7f
++            })
++            return
++        }
++        val maxVal = topList.first().value.coerceAtLeast(1)
++        topList.forEachIndexed { idx, (word, count) ->
++            val row = LinearLayout(ctx).apply {
++                orientation = LinearLayout.HORIZONTAL
++                gravity = Gravity.CENTER_VERTICAL
++                setPadding(0, ctx.dp(4), 0, ctx.dp(4))
++            }
++            val rankWord = TextView(ctx).apply {
++                text = "${idx + 1}. $word"
++                textSize = 14f
++                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f)
++            }
++            val bar = ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
++                max = maxVal
++                progress = count
++                layoutParams = LinearLayout.LayoutParams(0, ctx.dp(8), 1.5f).apply {
++                    marginStart = ctx.dp(8)
++                    marginEnd = ctx.dp(8)
++                }
++            }
++            val countTv = TextView(ctx).apply {
++                text = count.toString()
++                textSize = 13f
++                gravity = Gravity.END
++                minWidth = ctx.dp(36)
++            }
++            row.addView(rankWord)
++            row.addView(bar)
++            row.addView(countTv)
++            topWordsContainer.addView(row)
++        }
++    }
++
++    private fun createCard(ctx: android.content.Context): MaterialCardView {
++        return MaterialCardView(ctx).apply {
++            radius = ctx.dp(16).toFloat()
++            cardElevation = 0f
++            strokeWidth = ctx.dp(1)
++            strokeColor = MaterialColors.getColor(
++                this,
++                com.google.android.material.R.attr.colorOutlineVariant,
++                0x22888888
++            )
++        }
++    }
++
++    private fun createMetricCard(
++        ctx: android.content.Context,
++        labelRes: Int
++    ): Pair<MaterialCardView, TextView> {
++        val card = createCard(ctx)
++        val col = LinearLayout(ctx).apply {
++            orientation = LinearLayout.VERTICAL
++            val p = ctx.dp(14)
++            setPadding(p, p, p, p)
++        }
++        val valueTv = TextView(ctx).apply {
++            text = "0"
++            textSize = 24f
++            setTypeface(typeface, Typeface.BOLD)
++            setTextColor(
++                MaterialColors.getColor(
++                    this,
++                    com.google.android.material.R.attr.colorPrimary,
++                    0xFF6750A4.toInt()
++                )
++            )
++        }
++        val labelTv = TextView(ctx).apply {
++            setText(labelRes)
++            textSize = 12f
++            alpha = 0.78f
++        }
++        col.addView(valueTv)
++        col.addView(labelTv)
++        card.addView(col)
++        return card to valueTv
++    }
++
++    private fun cardParams(ctx: android.content.Context) = LinearLayout.LayoutParams(
++        LinearLayout.LayoutParams.MATCH_PARENT,
++        LinearLayout.LayoutParams.WRAP_CONTENT
++    ).apply {
++        bottomMargin = ctx.dp(12)
++    }
++
++    private fun metricParams(
++        ctx: android.content.Context,
++        startMargin: Int = 0,
++        endMargin: Int = 0
++    ) = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
++        this.marginStart = startMargin
++        this.marginEnd = endMargin
++    }
++}
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/stats/WordCloudView.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/stats/WordCloudView.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/stats/WordCloudView.kt
+@@ -0,0 +1,205 @@
++/*
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
++ */
++package org.fcitx.fcitx5.android.ui.main.settings.stats
++
++import android.content.Context
++import android.graphics.Canvas
++import android.graphics.Color
++import android.graphics.Paint
++import android.graphics.RectF
++import android.graphics.Typeface
++import android.util.AttributeSet
++import android.util.TypedValue
++import android.view.View
++import com.google.android.material.color.MaterialColors
++import org.fcitx.fcitx5.android.R
++import splitties.dimensions.dp
++import kotlin.math.cos
++import kotlin.math.ln
++import kotlin.math.sin
++
++/**
++ * Custom MD3-styled Word Cloud view that places frequent words along an Archimedean spiral
++ * with bounding-box collision detection.
++ */
++class WordCloudView @JvmOverloads constructor(
++    context: Context,
++    attrs: AttributeSet? = null,
++    defStyleAttr: Int = 0
++) : View(context, attrs, defStyleAttr) {
++
++    private data class PlacedWord(
++        val text: String,
++        val x: Float,
++        val y: Float,
++        val textSizePx: Float,
++        val color: Int,
++        val bold: Boolean
++    )
++
++    private var entries: List<Pair<String, Int>> = emptyList()
++    private val placedWords = mutableListOf<PlacedWord>()
++    private var emptyMessage: String = context.getString(R.string.typing_stats_empty_cloud)
++
++    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++        textAlign = Paint.Align.CENTER
++    }
++
++    private val palette: IntArray by lazy {
++        val primary = MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary, 0xFF6750A4.toInt())
++        val secondary = MaterialColors.getColor(this, com.google.android.material.R.attr.colorSecondary, 0xFF625B71.toInt())
++        val tertiary = MaterialColors.getColor(this, com.google.android.material.R.attr.colorTertiary, 0xFF7D5260.toInt())
++        intArrayOf(
++            primary,
++            tertiary,
++            secondary,
++            0xFF00796B.toInt(),
++            0xFF1976D2.toInt(),
++            0xFFD84315.toInt(),
++            0xFF6A1B9A.toInt(),
++            0xFF2E7D32.toInt()
++        )
++    }
++
++    fun setWords(wordFreq: Map<String, Int>, maxWords: Int = 48) {
++        entries = wordFreq.entries
++            .sortedByDescending { it.value }
++            .take(maxWords)
++            .map { it.key to it.value }
++        layoutWords(width, height)
++        invalidate()
++    }
++
++    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
++        super.onSizeChanged(w, h, oldw, oldh)
++        layoutWords(w, h)
++    }
++
++    private fun spToPx(sp: Float): Float =
++        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, resources.displayMetrics)
++
++    private fun layoutWords(w: Int, h: Int) {
++        placedWords.clear()
++        if (w <= 0 || h <= 0 || entries.isEmpty()) return
++
++        val pad = dp(12).toFloat()
++        val usableLeft = pad
++        val usableTop = pad
++        val usableRight = w - pad
++        val usableBottom = h - pad
++        if (usableRight <= usableLeft || usableBottom <= usableTop) return
++
++        val centerX = w * 0.5f
++        val centerY = h * 0.5f
++        val maxFreq = entries.first().second.coerceAtLeast(1)
++        val minFreq = entries.last().second.coerceAtLeast(1)
++        val minSizePx = spToPx(12f)
++        val maxSizePx = spToPx(34f)
++        val gap = dp(4).toFloat()
++
++        val occupied = ArrayList<RectF>(entries.size)
++        val candidateRect = RectF()
++        val aspect = (w.toFloat() / h.toFloat()).coerceIn(0.8f, 2.2f)
++
++        entries.forEachIndexed { index, (word, freq) ->
++            val norm = if (maxFreq == minFreq) {
++                1f - index.toFloat() / entries.size.coerceAtLeast(1)
++            } else {
++                (ln(freq.toDouble() + 1.0) - ln(minFreq.toDouble() + 1.0)).toFloat() /
++                    (ln(maxFreq.toDouble() + 1.0) - ln(minFreq.toDouble() + 1.0)).toFloat()
++            }.coerceIn(0f, 1f)
++
++            val sizePx = minSizePx + (maxSizePx - minSizePx) * norm
++            val isBold = index < 8
++            paint.textSize = sizePx
++            paint.typeface = if (isBold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
++            val textW = paint.measureText(word)
++            val fm = paint.fontMetrics
++            val textH = fm.descent - fm.ascent
++
++            val halfW = textW * 0.5f + gap
++            val halfH = textH * 0.5f + gap
++
++            var placed = false
++            var angle = (index * 2.39996f) // golden angle offset per word
++            var radius = 0f
++            val maxSteps = 260
++            for (step in 0 until maxSteps) {
++                val cx = centerX + radius * cos(angle) * aspect
++                val cy = centerY + radius * sin(angle)
++                candidateRect.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
++
++                if (candidateRect.left >= usableLeft &&
++                    candidateRect.right <= usableRight &&
++                    candidateRect.top >= usableTop &&
++                    candidateRect.bottom <= usableBottom
++                ) {
++                    var collides = false
++                    for (existing in occupied) {
++                        if (RectF.intersects(existing, candidateRect)) {
++                            collides = true
++                            break
++                        }
++                    }
++                    if (!collides) {
++                        occupied.add(RectF(candidateRect))
++                        val baselineY = cy - (fm.ascent + fm.descent) * 0.5f
++                        placedWords.add(
++                            PlacedWord(
++                                text = word,
++                                x = cx,
++                                y = baselineY,
++                                textSizePx = sizePx,
++                                color = palette[index % palette.size],
++                                bold = isBold
++                            )
++                        )
++                        placed = true
++                        break
++                    }
++                }
++                angle += 0.35f
++                radius += dp(1.5f) * 0.5f
++            }
++            if (!placed && placedWords.isEmpty()) {
++                // Always show at least the top word centered
++                val baselineY = centerY - (fm.ascent + fm.descent) * 0.5f
++                placedWords.add(
++                    PlacedWord(
++                        text = word,
++                        x = centerX,
++                        y = baselineY,
++                        textSizePx = sizePx.coerceAtMost(spToPx(24f)),
++                        color = palette[0],
++                        bold = true
++                    )
++                )
++            }
++        }
++    }
++
++    override fun onDraw(canvas: Canvas) {
++        super.onDraw(canvas)
++        if (placedWords.isEmpty()) {
++            paint.textSize = spToPx(14f)
++            paint.typeface = Typeface.DEFAULT
++            paint.color = MaterialColors.getColor(
++                this,
++                com.google.android.material.R.attr.colorOnSurfaceVariant,
++                Color.GRAY
++            )
++            val fm = paint.fontMetrics
++            val cy = height * 0.5f - (fm.ascent + fm.descent) * 0.5f
++            canvas.drawText(emptyMessage, width * 0.5f, cy, paint)
++            return
++        }
++        for (item in placedWords) {
++            paint.textSize = item.textSizePx
++            paint.typeface = if (item.bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
++            paint.color = item.color
++            canvas.drawText(item.text, item.x, item.y, paint)
++        }
++    }
++}
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/theme/AppThemeSettingsFragment.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/theme/AppThemeSettingsFragment.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/theme/AppThemeSettingsFragment.kt
+@@ -0,0 +1,278 @@
++/*
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
++ */
++package org.fcitx.fcitx5.android.ui.main.settings.theme
++
++import android.graphics.Color
++import android.graphics.drawable.GradientDrawable
++import android.os.Bundle
++import android.text.InputType
++import android.view.Gravity
++import android.view.View
++import android.widget.EditText
++import android.widget.LinearLayout
++import android.widget.SeekBar
++import android.widget.TextView
++import androidx.preference.Preference
++import androidx.preference.SwitchPreferenceCompat
++import com.google.android.material.dialog.MaterialAlertDialogBuilder
++import org.fcitx.fcitx5.android.R
++import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
++import org.fcitx.fcitx5.android.utils.addCategory
++import org.fcitx.fcitx5.android.utils.addPreference
++import org.fcitx.fcitx5.android.utils.toast
++import splitties.dimensions.dp
++
++class AppThemeSettingsFragment : PaddingPreferenceFragment() {
++
++    private lateinit var nightModePref: Preference
++    private lateinit var monetSwitch: SwitchPreferenceCompat
++    private lateinit var presetColorPref: Preference
++    private lateinit var customColorPref: Preference
++
++    override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
++        val ctx = requireContext()
++        preferenceScreen = preferenceManager.createPreferenceScreen(ctx).apply {
++            addCategory(R.string.app_ui_appearance) {
++                nightModePref = Preference(ctx).apply {
++                    isSingleLineTitle = false
++                    isIconSpaceReserved = false
++                    setTitle(R.string.ui_night_mode)
++                    setOnPreferenceClickListener {
++                        showNightModeDialog()
++                        true
++                    }
++                }
++                addPreference(nightModePref)
++
++                monetSwitch = SwitchPreferenceCompat(ctx).apply {
++                    isSingleLineTitle = false
++                    isIconSpaceReserved = false
++                    setTitle(R.string.ui_monet_dynamic_color)
++                    setSummary(
++                        if (AppUiThemeHelper.isMonetSupported) {
++                            R.string.ui_monet_dynamic_color_summary
++                        } else {
++                            R.string.ui_monet_unsupported
++                        }
++                    )
++                    isEnabled = AppUiThemeHelper.isMonetSupported
++                    isChecked = AppUiThemeHelper.colorSource == AppUiThemeHelper.COLOR_MONET &&
++                        AppUiThemeHelper.isMonetSupported
++                    setOnPreferenceChangeListener { _, newValue ->
++                        val enabled = newValue as Boolean
++                        AppUiThemeHelper.colorSource = if (enabled) {
++                            AppUiThemeHelper.COLOR_MONET
++                        } else {
++                            AppUiThemeHelper.COLOR_CUSTOM_SEED
++                        }
++                        refreshSummaries()
++                        requireActivity().recreate()
++                        true
++                    }
++                }
++                addPreference(monetSwitch)
++
++                presetColorPref = Preference(ctx).apply {
++                    isSingleLineTitle = false
++                    isIconSpaceReserved = false
++                    setTitle(R.string.ui_color_presets)
++                    setOnPreferenceClickListener {
++                        showPresetColorDialog()
++                        true
++                    }
++                }
++                addPreference(presetColorPref)
++
++                customColorPref = Preference(ctx).apply {
++                    isSingleLineTitle = false
++                    isIconSpaceReserved = false
++                    setTitle(R.string.ui_custom_seed_color)
++                    setOnPreferenceClickListener {
++                        showManualColorPickerDialog()
++                        true
++                    }
++                }
++                addPreference(customColorPref)
++            }
++
++            addCategory(R.string.ui_modern_interactions) {
++                addPreference(SwitchPreferenceCompat(ctx).apply {
++                    isSingleLineTitle = false
++                    isIconSpaceReserved = false
++                    setTitle(R.string.ui_edge_swipe_back)
++                    setSummary(R.string.ui_edge_swipe_back_summary)
++                    isChecked = AppUiThemeHelper.swipeBackEnabled
++                    setOnPreferenceChangeListener { _, newValue ->
++                        AppUiThemeHelper.swipeBackEnabled = newValue as Boolean
++                        true
++                    }
++                })
++                addPreference(
++                    R.string.ui_predictive_back_title,
++                    R.string.ui_predictive_back_summary
++                )
++            }
++        }
++        refreshSummaries()
++    }
++
++    private fun refreshSummaries() {
++        nightModePref.summary = when (AppUiThemeHelper.nightMode) {
++            AppUiThemeHelper.NIGHT_LIGHT -> getString(R.string.ui_night_mode_light)
++            AppUiThemeHelper.NIGHT_DARK -> getString(R.string.ui_night_mode_dark)
++            else -> getString(R.string.ui_night_mode_system)
++        }
++        val useMonet = AppUiThemeHelper.colorSource == AppUiThemeHelper.COLOR_MONET &&
++            AppUiThemeHelper.isMonetSupported
++        monetSwitch.isChecked = useMonet
++        val currentHex = AppUiThemeHelper.formatHex(AppUiThemeHelper.seedColor)
++        val matchedPreset = AppUiThemeHelper.presets.find { it.color == AppUiThemeHelper.seedColor }
++        presetColorPref.summary = if (useMonet) {
++            getString(R.string.ui_color_overridden_by_monet)
++        } else {
++            matchedPreset?.let { getString(it.nameRes) } ?: currentHex
++        }
++        customColorPref.summary = if (useMonet) {
++            getString(R.string.ui_color_overridden_by_monet)
++        } else {
++            currentHex
++        }
++    }
++
++    private fun showNightModeDialog() {
++        val ctx = requireContext()
++        val items = arrayOf(
++            getString(R.string.ui_night_mode_system),
++            getString(R.string.ui_night_mode_light),
++            getString(R.string.ui_night_mode_dark)
++        )
++        MaterialAlertDialogBuilder(ctx)
++            .setTitle(R.string.ui_night_mode)
++            .setSingleChoiceItems(items, AppUiThemeHelper.nightMode) { dialog, which ->
++                AppUiThemeHelper.nightMode = which
++                AppUiThemeHelper.applyNightMode()
++                refreshSummaries()
++                dialog.dismiss()
++            }
++            .setNegativeButton(android.R.string.cancel, null)
++            .show()
++    }
++
++    private fun showPresetColorDialog() {
++        val ctx = requireContext()
++        val names = AppUiThemeHelper.presets.map {
++            "${getString(it.nameRes)} (${AppUiThemeHelper.formatHex(it.color)})"
++        }.toTypedArray()
++        val currentIdx = AppUiThemeHelper.presets.indexOfFirst { it.color == AppUiThemeHelper.seedColor }
++        MaterialAlertDialogBuilder(ctx)
++            .setTitle(R.string.ui_color_presets)
++            .setSingleChoiceItems(names, currentIdx) { dialog, which ->
++                AppUiThemeHelper.colorSource = AppUiThemeHelper.COLOR_CUSTOM_SEED
++                AppUiThemeHelper.seedColor = AppUiThemeHelper.presets[which].color
++                dialog.dismiss()
++                requireActivity().recreate()
++            }
++            .setNegativeButton(android.R.string.cancel, null)
++            .show()
++    }
++
++    private fun showManualColorPickerDialog() {
++        val ctx = requireContext()
++        var r = Color.red(AppUiThemeHelper.seedColor)
++        var g = Color.green(AppUiThemeHelper.seedColor)
++        var b = Color.blue(AppUiThemeHelper.seedColor)
++
++        val container = LinearLayout(ctx).apply {
++            orientation = LinearLayout.VERTICAL
++            val padH = ctx.dp(20)
++            val padV = ctx.dp(12)
++            setPadding(padH, padV, padH, padV)
++        }
++
++        val preview = View(ctx).apply {
++            layoutParams = LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.MATCH_PARENT,
++                ctx.dp(56)
++            ).apply {
++                bottomMargin = ctx.dp(12)
++            }
++        }
++        val hexInput = EditText(ctx).apply {
++            inputType = InputType.TYPE_CLASS_TEXT
++            isSingleLine = true
++            setText(AppUiThemeHelper.formatHex(Color.rgb(r, g, b)))
++            hint = "#6750A4"
++        }
++
++        fun updatePreview(updateHex: Boolean = true) {
++            val c = Color.rgb(r, g, b)
++            preview.background = GradientDrawable().apply {
++                cornerRadius = ctx.dp(12).toFloat()
++                setColor(c)
++            }
++            if (updateHex) {
++                hexInput.setText(AppUiThemeHelper.formatHex(c))
++            }
++        }
++
++        container.addView(preview)
++
++        fun addChannelSlider(label: String, initial: Int, onChange: (Int) -> Unit) {
++            val row = LinearLayout(ctx).apply {
++                orientation = LinearLayout.HORIZONTAL
++                gravity = Gravity.CENTER_VERTICAL
++            }
++            val tv = TextView(ctx).apply {
++                text = "$label: $initial"
++                width = ctx.dp(64)
++            }
++            val sb = SeekBar(ctx).apply {
++                max = 255
++                progress = initial
++                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
++                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
++                    override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
++                        tv.text = "$label: $progress"
++                        if (fromUser) {
++                            onChange(progress)
++                            updatePreview(updateHex = true)
++                        }
++                    }
++
++                    override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
++                    override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
++                })
++            }
++            row.addView(tv)
++            row.addView(sb)
++            container.addView(row, LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.MATCH_PARENT,
++                LinearLayout.LayoutParams.WRAP_CONTENT
++            ).apply { bottomMargin = ctx.dp(6) })
++        }
++
++        addChannelSlider("R", r) { r = it }
++        addChannelSlider("G", g) { g = it }
++        addChannelSlider("B", b) { b = it }
++        container.addView(hexInput)
++        updatePreview(updateHex = false)
++
++        MaterialAlertDialogBuilder(ctx)
++            .setTitle(R.string.ui_custom_seed_color)
++            .setView(container)
++            .setPositiveButton(android.R.string.ok) { _, _ ->
++                val parsed = AppUiThemeHelper.parseHexOrNull(hexInput.text?.toString().orEmpty())
++                val finalColor = parsed ?: Color.rgb(r, g, b)
++                if (parsed == null && hexInput.text?.toString()?.isNotBlank() == true) {
++                    ctx.toast(getString(R.string.ui_invalid_hex_color))
++                }
++                AppUiThemeHelper.colorSource = AppUiThemeHelper.COLOR_CUSTOM_SEED
++                AppUiThemeHelper.seedColor = finalColor
++                requireActivity().recreate()
++            }
++            .setNegativeButton(android.R.string.cancel, null)
++            .show()
++    }
++}
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/theme/AppUiThemeHelper.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/theme/AppUiThemeHelper.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/theme/AppUiThemeHelper.kt
+@@ -0,0 +1,123 @@
++/*
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
++ */
++package org.fcitx.fcitx5.android.ui.main.settings.theme
++
++import android.app.Activity
++import android.content.Context
++import android.content.SharedPreferences
++import android.graphics.Bitmap
++import android.graphics.Color
++import android.os.Build
++import androidx.appcompat.app.AppCompatDelegate
++import androidx.core.content.edit
++import com.google.android.material.color.DynamicColors
++import com.google.android.material.color.DynamicColorsOptions
++import org.fcitx.fcitx5.android.R
++import org.fcitx.fcitx5.android.utils.appContext
++
++/**
++ * Manages Material Design 3 (MD3) app UI appearance:
++ * - Light / Dark / Follow System night mode
++ * - Monet dynamic wallpaper colors (Android 12+)
++ * - Preset MD3 tonal palettes & custom manual RGB/Hex seed color
++ * - Edge swipe-back gesture preference
++ */
++object AppUiThemeHelper {
++
++    private const val PREFS_NAME = "app_ui_theme_prefs"
++    private const val KEY_NIGHT_MODE = "night_mode"
++    private const val KEY_COLOR_SOURCE = "color_source"
++    private const val KEY_SEED_COLOR = "seed_color"
++    private const val KEY_SWIPE_BACK = "swipe_back_enabled"
++
++    const val NIGHT_FOLLOW_SYSTEM = 0
++    const val NIGHT_LIGHT = 1
++    const val NIGHT_DARK = 2
++
++    const val COLOR_MONET = 0
++    const val COLOR_CUSTOM_SEED = 1
++
++    const val DEFAULT_SEED_COLOR = 0xFF6750A4.toInt() // MD3 baseline purple
++
++    data class ColorPreset(val nameRes: Int, val color: Int)
++
++    val presets = listOf(
++        ColorPreset(R.string.ui_color_preset_lavender, 0xFF6750A4.toInt()),
++        ColorPreset(R.string.ui_color_preset_ocean, 0xFF006494.toInt()),
++        ColorPreset(R.string.ui_color_preset_forest, 0xFF2E6B3E.toInt()),
++        ColorPreset(R.string.ui_color_preset_sakura, 0xFFAD3B6C.toInt()),
++        ColorPreset(R.string.ui_color_preset_sunset, 0xFFB85414.toInt()),
++        ColorPreset(R.string.ui_color_preset_teal, 0xFF006A6A.toInt()),
++        ColorPreset(R.string.ui_color_preset_crimson, 0xFFB3261E.toInt()),
++        ColorPreset(R.string.ui_color_preset_slate, 0xFF4A5568.toInt()),
++    )
++
++    private val prefs: SharedPreferences by lazy {
++        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
++    }
++
++    var nightMode: Int
++        get() = prefs.getInt(KEY_NIGHT_MODE, NIGHT_FOLLOW_SYSTEM)
++        set(value) = prefs.edit { putInt(KEY_NIGHT_MODE, value) }
++
++    var colorSource: Int
++        get() = prefs.getInt(
++            KEY_COLOR_SOURCE,
++            if (isMonetSupported) COLOR_MONET else COLOR_CUSTOM_SEED
++        )
++        set(value) = prefs.edit { putInt(KEY_COLOR_SOURCE, value) }
++
++    var seedColor: Int
++        get() = prefs.getInt(KEY_SEED_COLOR, DEFAULT_SEED_COLOR)
++        set(value) = prefs.edit { putInt(KEY_SEED_COLOR, value or 0xFF000000.toInt()) }
++
++    var swipeBackEnabled: Boolean
++        get() = prefs.getBoolean(KEY_SWIPE_BACK, true)
++        set(value) = prefs.edit { putBoolean(KEY_SWIPE_BACK, value) }
++
++    val isMonetSupported: Boolean
++        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && DynamicColors.isDynamicColorAvailable()
++
++    fun applyNightMode() {
++        val mode = when (nightMode) {
++            NIGHT_LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
++            NIGHT_DARK -> AppCompatDelegate.MODE_NIGHT_YES
++            else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
++        }
++        AppCompatDelegate.setDefaultNightMode(mode)
++    }
++
++    /**
++     * Apply Material 3 DynamicColors (Monet wallpaper or custom seed color)
++     * to [activity]. Must be called in `onCreate()` BEFORE `setContentView()`.
++     */
++    fun applyToActivity(activity: Activity) {
++        applyNightMode()
++        if (colorSource == COLOR_MONET && isMonetSupported) {
++            DynamicColors.applyToActivityIfAvailable(activity)
++            return
++        }
++        // Generate a full MD3 tonal scheme from the user's chosen seed color
++        runCatching {
++            val seedBitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
++            seedBitmap.eraseColor(seedColor or 0xFF000000.toInt())
++            val options = DynamicColorsOptions.Builder()
++                .setContentBasedSource(seedBitmap)
++                .build()
++            DynamicColors.applyToActivityIfAvailable(activity, options)
++            seedBitmap.recycle()
++        }
++    }
++
++    fun formatHex(color: Int): String {
++        return String.format("#%06X", color and 0xFFFFFF)
++    }
++
++    fun parseHexOrNull(input: String): Int? {
++        val cleaned = input.trim().removePrefix("#")
++        if (cleaned.length != 6) return null
++        return runCatching { Color.parseColor("#$cleaned") }.getOrNull()
++    }
++}
+diff --git a/app/src/main/res/layout/activity_main.xml b/app/src/main/res/layout/activity_main.xml
+--- a/app/src/main/res/layout/activity_main.xml
++++ b/app/src/main/res/layout/activity_main.xml
+@@ -7,12 +7,13 @@
+     android:layout_height="match_parent"
+     tools:context=".ui.main.MainActivity">
+ 
+-    <androidx.appcompat.widget.Toolbar
++    <com.google.android.material.appbar.MaterialToolbar
+         android:id="@+id/toolbar"
+         android:layout_width="match_parent"
+         android:layout_height="wrap_content"
+-        android:background="?android:attr/colorPrimary"
+-        android:elevation="4dp"
++        android:background="?attr/colorSurface"
++        app:titleTextColor="?attr/colorOnSurface"
++        app:navigationIconTint="?attr/colorOnSurface"
+         app:layout_constraintEnd_toEndOf="parent"
+         app:layout_constraintStart_toStartOf="parent"
+         app:layout_constraintTop_toTopOf="parent" />
+diff --git a/app/src/main/res/values-night/themes.xml b/app/src/main/res/values-night/themes.xml
+--- a/app/src/main/res/values-night/themes.xml
++++ b/app/src/main/res/values-night/themes.xml
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools">
+ 
+-    <style name="Theme.FcitxAppTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar.Bridge">
++    <style name="Theme.FcitxAppTheme" parent="Theme.Material3.DayNight.NoActionBar">
+         <item name="colorLogFatal">@color/red_A700</item>
+         <item name="colorLogError">@color/red_400</item>
+         <item name="colorLogWarning">@color/yellow_500</item>
+@@ -20,5 +20,5 @@
+         <item name="android:backgroundDimAmount">0.18</item>
+     </style>
+ 
+-    <style name="InputViewSnackbarTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar" />
++    <style name="InputViewSnackbarTheme" parent="Theme.Material3.DayNight.NoActionBar" />
+ </resources>
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -388,6 +388,36 @@
+@@ -285,6 +285,8 @@
+     <string name="space_key_label_mode_compact_when_submode">子模式激活时紧凑显示</string>
+     <string name="space_key_label_mode_submode_only">仅显示子模式</string>
+     <string name="show_lang_switch_key">显示语言切换键</string>
++    <string name="candidate_bar_height">候选栏高度</string>
++    <string name="candidate_bar_font_size">候选栏字体大小</string>
+     <string name="horizontal_candidate_style">横向候选词样式</string>
+     <string name="horizontal_candidate_never_fill">从不填充宽度</string>
+     <string name="horizontal_candidate_auto_fill">按需填充宽度</string>
+@@ -388,6 +390,88 @@
      <string name="exception_user_data_package_name_mismatch">用户数据与当前应用不匹配</string>
      <string name="user_data_imported">已导入来自 %1$s 的用户数据，正在重启…</string>
      <string name="confirm_import_user_data">导入用户数据会覆盖本地设置与输入历史，并且在重启应用后才能生效。继续吗？</string>
@@ -1254,6 +3494,178 @@ diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/value
 +    <string name="webdav_download_user_data">从 WebDAV 下载并恢复</string>
 +    <string name="webdav_download_user_data_summary">从 WebDAV 拉取备份并覆盖本地用户数据</string>
 +    <string name="confirm_webdav_download_user_data">从 WebDAV 下载并恢复用户数据会覆盖本地设置与输入历史，并且在重启应用后才能生效。继续吗？</string>
++    <string name="webdav_device_name">设备名称</string>
++    <string name="webdav_device_name_hint">将自动附加到备份文件名中</string>
++    <string name="webdav_backup_prefix">备份文件前缀</string>
++    <string name="webdav_backup_prefix_hint">例如 fcitx5-android</string>
++    <string name="webdav_test_success_count">WebDAV 连接成功（已发现 %1$d 个历史备份）</string>
++    <string name="webdav_no_remote_backups">远端目录中暂无备份文件</string>
++    <string name="webdav_list_failed">获取远端备份列表失败：%1$s</string>
++    <string name="webdav_select_backup">选择要恢复的历史副本</string>
++    <string name="confirm_webdav_download_selected">确认恢复备份“%1$s”？这会覆盖本地设置与输入历史，并在重启应用后生效。</string>
++    <string name="quick_adjust_keyboard_size">快捷调节键盘高度与边距</string>
++    <string name="quick_adjust_keyboard_height">键盘高度</string>
++    <string name="quick_adjust_side_padding">左右边缘空白</string>
++    <string name="quick_adjust_bottom_padding">底部空白高度</string>
++    <string name="quick_adjust_visual_drag">可视化拖拽调节</string>
++    <string name="app_ui_appearance">应用外观（MD3 / 莫奈取色）</string>
++    <string name="ui_night_mode">深色模式</string>
++    <string name="ui_night_mode_system">跟随系统</string>
++    <string name="ui_night_mode_light">浅色模式</string>
++    <string name="ui_night_mode_dark">深色模式</string>
++    <string name="ui_monet_dynamic_color">莫奈动态取色</string>
++    <string name="ui_monet_dynamic_color_summary">根据系统壁纸自动生成 Material You 配色（Android 12+）</string>
++    <string name="ui_monet_unsupported">需要 Android 12 及以上系统</string>
++    <string name="ui_color_presets">内置 MD3 色调</string>
++    <string name="ui_custom_seed_color">手动调色（RGB / Hex）</string>
++    <string name="ui_color_overridden_by_monet">当前已开启莫奈壁纸取色</string>
++    <string name="ui_invalid_hex_color">色值格式无效，已使用 RGB 滑块颜色</string>
++    <string name="ui_color_preset_lavender">薰衣草紫</string>
++    <string name="ui_color_preset_ocean">海洋蓝</string>
++    <string name="ui_color_preset_forest">森林绿</string>
++    <string name="ui_color_preset_sakura">樱花粉</string>
++    <string name="ui_color_preset_sunset">日落橙</string>
++    <string name="ui_color_preset_teal">青碧色</string>
++    <string name="ui_color_preset_crimson">绯红色</string>
++    <string name="ui_color_preset_slate">极简石板灰</string>
++    <string name="ui_modern_interactions">现代交互手势</string>
++    <string name="ui_edge_swipe_back">边缘滑动返回</string>
++    <string name="ui_edge_swipe_back_summary">从屏幕左边缘向右滑动即可平滑返回上一页</string>
++    <string name="ui_predictive_back_title">预测性返回手势</string>
++    <string name="ui_predictive_back_summary">已为 Android 13/14+ 启用系统原生预测性返回动画</string>
++    <string name="typing_stats">打字统计与词云</string>
++    <string name="typing_stats_enable">开启打字统计</string>
++    <string name="typing_stats_enable_summary">仅在本地记录输入字数与高频词（自动跳过密码输入框）</string>
++    <string name="typing_stats_today_chars">今日输入字数</string>
++    <string name="typing_stats_week_chars">近 7 天字数</string>
++    <string name="typing_stats_total_chars">累计输入字数</string>
++    <string name="typing_stats_total_commits">累计上屏次数</string>
++    <string name="typing_stats_word_cloud">高频词云</string>
++    <string name="typing_stats_top_words">高频词 TOP 20</string>
++    <string name="typing_stats_empty_cloud">暂无打字统计数据</string>
++    <string name="typing_stats_clear">清空统计数据</string>
++    <string name="typing_stats_clear_confirm">确定清空所有本地打字统计与词云数据吗？</string>
++    <string name="typing_stats_cleared">已清空打字统计数据</string>
      <string name="restart_channel">应用重启</string>
      <string name="restart_notify_msg">应用已被重启，点击此处打开</string>
      <string name="i_do_not_need_it">我不需要</string>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -297,6 +297,8 @@
+     <string name="space_key_label_mode_compact_when_submode">Compact when submode is active</string>
+     <string name="space_key_label_mode_submode_only">Submode only</string>
+     <string name="show_lang_switch_key">Show language switch key</string>
++    <string name="candidate_bar_height">Candidate bar height</string>
++    <string name="candidate_bar_font_size">Candidate bar font size</string>
+     <string name="horizontal_candidate_style">Horizontal candidate style</string>
+     <string name="horizontal_candidate_never_fill">Never fill width</string>
+     <string name="horizontal_candidate_auto_fill">Fill width on demand</string>
+@@ -405,6 +407,88 @@
+     <string name="exception_user_data_package_name_mismatch">User data does not match current application (found: %1$s)</string>
+     <string name="user_data_imported">User data on %1$s has been imported, restarting…</string>
+     <string name="confirm_import_user_data">Import user data would override local settings and input history, and requires restarting the App for changes to take effect. Proceed?</string>
++    <string name="webdav_sync">WebDAV sync</string>
++    <string name="webdav_sync_summary">Sync user data backup with a WebDAV server</string>
++    <string name="webdav_server_settings">Server settings</string>
++    <string name="webdav_server_url">Server URL</string>
++    <string name="webdav_server_url_hint">e.g. https://dav.jianguoyun.com/dav/</string>
++    <string name="webdav_username">Username</string>
++    <string name="webdav_password">Password</string>
++    <string name="webdav_password_hint">Password or app-specific password</string>
++    <string name="webdav_remote_dir">Remote directory</string>
++    <string name="webdav_remote_dir_hint">e.g. fcitx5-android</string>
++    <string name="webdav_backup_filename">Backup file name</string>
++    <string name="webdav_backup_filename_hint">e.g. fcitx5-android-backup.zip</string>
++    <string name="webdav_not_set">Not set</string>
++    <string name="webdav_not_configured">Please configure WebDAV server URL first</string>
++    <string name="webdav_test_connection">Test connection</string>
++    <string name="webdav_test_success">Connected to WebDAV server (no remote backup yet)</string>
++    <string name="webdav_test_success_with_backup">Connected to WebDAV server (remote backup found: %1$s)</string>
++    <string name="webdav_test_failed">Connection failed: %1$s</string>
++    <string name="webdav_sync_actions">Data sync</string>
++    <string name="webdav_last_sync">Last sync</string>
++    <string name="webdav_never_synced">Never synced</string>
++    <string name="webdav_last_sync_upload">Uploaded at %1$s</string>
++    <string name="webdav_last_sync_download">Restored at %1$s</string>
++    <string name="webdav_upload_user_data">Upload user data to WebDAV</string>
++    <string name="webdav_upload_user_data_summary">Export current settings, dictionaries, and user data to WebDAV</string>
++    <string name="webdav_upload_success">Uploaded user data (%1$s)</string>
++    <string name="webdav_upload_failed">Upload failed: %1$s</string>
++    <string name="webdav_download_user_data">Download &amp; restore from WebDAV</string>
++    <string name="webdav_download_user_data_summary">Download backup from WebDAV and overwrite local user data</string>
++    <string name="confirm_webdav_download_user_data">Downloading and restoring user data from WebDAV will override local settings and input history, and requires restarting the App for changes to take effect. Proceed?</string>
++    <string name="webdav_device_name">Device name</string>
++    <string name="webdav_device_name_hint">Included in backup file name</string>
++    <string name="webdav_backup_prefix">Backup file prefix</string>
++    <string name="webdav_backup_prefix_hint">e.g. fcitx5-android</string>
++    <string name="webdav_test_success_count">Connected to WebDAV server (%1$d backup(s) found)</string>
++    <string name="webdav_no_remote_backups">No backup files found in remote directory</string>
++    <string name="webdav_list_failed">Failed to list remote backups: %1$s</string>
++    <string name="webdav_select_backup">Select backup to restore</string>
++    <string name="confirm_webdav_download_selected">Restore backup "%1$s"? This will override local settings and input history, and requires restarting the App. Proceed?</string>
++    <string name="quick_adjust_keyboard_size">Quick adjust keyboard size &amp; margins</string>
++    <string name="quick_adjust_keyboard_height">Keyboard height</string>
++    <string name="quick_adjust_side_padding">Side blank margin</string>
++    <string name="quick_adjust_bottom_padding">Bottom blank margin</string>
++    <string name="quick_adjust_visual_drag">Visual drag mode</string>
++    <string name="app_ui_appearance">App appearance (Material 3)</string>
++    <string name="ui_night_mode">Dark theme</string>
++    <string name="ui_night_mode_system">Follow system</string>
++    <string name="ui_night_mode_light">Light</string>
++    <string name="ui_night_mode_dark">Dark</string>
++    <string name="ui_monet_dynamic_color">Monet dynamic color</string>
++    <string name="ui_monet_dynamic_color_summary">Extract Material You palette from system wallpaper (Android 12+)</string>
++    <string name="ui_monet_unsupported">Requires Android 12 or higher</string>
++    <string name="ui_color_presets">MD3 color presets</string>
++    <string name="ui_custom_seed_color">Manual color picker (RGB / Hex)</string>
++    <string name="ui_color_overridden_by_monet">Using Monet wallpaper color</string>
++    <string name="ui_invalid_hex_color">Invalid hex color, applied RGB sliders instead</string>
++    <string name="ui_color_preset_lavender">Lavender Purple</string>
++    <string name="ui_color_preset_ocean">Ocean Blue</string>
++    <string name="ui_color_preset_forest">Forest Green</string>
++    <string name="ui_color_preset_sakura">Sakura Pink</string>
++    <string name="ui_color_preset_sunset">Sunset Orange</string>
++    <string name="ui_color_preset_teal">Teal Cyan</string>
++    <string name="ui_color_preset_crimson">Crimson Red</string>
++    <string name="ui_color_preset_slate">Monochrome Slate</string>
++    <string name="ui_modern_interactions">Modern interactions</string>
++    <string name="ui_edge_swipe_back">Edge swipe-back gesture</string>
++    <string name="ui_edge_swipe_back_summary">Swipe right from the left edge to navigate back smoothly</string>
++    <string name="ui_predictive_back_title">Predictive back gesture</string>
++    <string name="ui_predictive_back_summary">Enabled natively for Android 13/14+ system back navigation</string>
++    <string name="typing_stats">Typing statistics &amp; word cloud</string>
++    <string name="typing_stats_enable">Enable typing statistics</string>
++    <string name="typing_stats_enable_summary">Locally record character counts and frequent words (passwords excluded)</string>
++    <string name="typing_stats_today_chars">Today characters</string>
++    <string name="typing_stats_week_chars">Last 7 days</string>
++    <string name="typing_stats_total_chars">Total characters</string>
++    <string name="typing_stats_total_commits">Total commits</string>
++    <string name="typing_stats_word_cloud">Word cloud</string>
++    <string name="typing_stats_top_words">Top 20 frequent words</string>
++    <string name="typing_stats_empty_cloud">No typing records yet</string>
++    <string name="typing_stats_clear">Clear statistics</string>
++    <string name="typing_stats_clear_confirm">Clear all local typing statistics and word cloud data?</string>
++    <string name="typing_stats_cleared">Typing statistics cleared</string>
+     <string name="restart_channel">App restart</string>
+     <string name="restart_notify_msg">App has been restarted, click here to open</string>
+     <string name="i_do_not_need_it">I don\'t need it</string>
+diff --git a/app/src/main/res/values/themes.xml b/app/src/main/res/values/themes.xml
+--- a/app/src/main/res/values/themes.xml
++++ b/app/src/main/res/values/themes.xml
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools">
+ 
+-    <style name="Theme.FcitxAppTheme" parent="Theme.MaterialComponents.Light.NoActionBar.Bridge">
++    <style name="Theme.FcitxAppTheme" parent="Theme.Material3.DayNight.NoActionBar">
+         <item name="colorLogFatal">@color/red_A700</item>
+         <item name="colorLogError">@color/red_400</item>
+         <item name="colorLogWarning">@color/yellow_800</item>
+@@ -22,5 +22,5 @@
+         <item name="android:backgroundDimAmount">0.18</item>
+     </style>
+ 
+-    <style name="InputViewSnackbarTheme" parent="Theme.MaterialComponents.Light.NoActionBar" />
++    <style name="InputViewSnackbarTheme" parent="Theme.Material3.DayNight.NoActionBar" />
+ </resources>

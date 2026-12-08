@@ -6,18 +6,40 @@ package org.fcitx.fcitx5.android.data.webdav
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
 import androidx.core.content.edit
 import org.fcitx.fcitx5.android.utils.appContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class WebDavConfig(
     val serverUrl: String,
     val username: String,
     val password: String,
     val remoteDir: String,
-    val backupFileName: String
+    val deviceName: String,
+    val backupFilePrefix: String
 ) {
     val isConfigured: Boolean
-        get() = serverUrl.isNotBlank() && backupFileName.isNotBlank()
+        get() = serverUrl.isNotBlank()
+
+    fun generateBackupFileName(timestamp: Long = System.currentTimeMillis()): String {
+        val safePrefix = sanitizeSegment(backupFilePrefix).ifEmpty { WebDavPrefs.DEFAULT_BACKUP_PREFIX }
+        val safeDevice = sanitizeSegment(deviceName).ifEmpty { WebDavPrefs.defaultDeviceName() }
+        val timeTag = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(timestamp))
+        return "${safePrefix}_${safeDevice}_${timeTag}.zip"
+    }
+
+    companion object {
+        private val unsafeChars = Regex("""[^A-Za-z0-9._-]+""")
+
+        fun sanitizeSegment(raw: String): String {
+            return raw.trim()
+                .replace(unsafeChars, "-")
+                .trim('-', '.', '_')
+        }
+    }
 }
 
 /**
@@ -35,15 +57,22 @@ object WebDavPrefs {
     private const val KEY_USERNAME = "username"
     private const val KEY_PASSWORD = "password"
     private const val KEY_REMOTE_DIR = "remote_dir"
-    private const val KEY_BACKUP_FILE_NAME = "backup_file_name"
+    private const val KEY_DEVICE_NAME = "device_name"
+    private const val KEY_BACKUP_PREFIX = "backup_file_prefix"
     private const val KEY_LAST_SYNC_TIME = "last_sync_time"
     private const val KEY_LAST_SYNC_DIRECTION = "last_sync_direction"
+    private const val KEY_LAST_SYNC_FILE = "last_sync_file"
 
     const val DEFAULT_REMOTE_DIR = "fcitx5-android"
-    const val DEFAULT_BACKUP_FILE_NAME = "fcitx5-android-backup.zip"
+    const val DEFAULT_BACKUP_PREFIX = "fcitx5-android"
 
     const val DIRECTION_UPLOAD = "upload"
     const val DIRECTION_DOWNLOAD = "download"
+
+    fun defaultDeviceName(): String {
+        val model = Build.MODEL?.trim().orEmpty()
+        return WebDavConfig.sanitizeSegment(model).ifEmpty { "Android" }
+    }
 
     private val prefs: SharedPreferences by lazy {
         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -65,19 +94,24 @@ object WebDavPrefs {
         get() = prefs.getString(KEY_REMOTE_DIR, DEFAULT_REMOTE_DIR)?.trim().orEmpty()
         set(value) = prefs.edit { putString(KEY_REMOTE_DIR, value.trim().trim('/')) }
 
-    var backupFileName: String
-        get() = prefs.getString(KEY_BACKUP_FILE_NAME, DEFAULT_BACKUP_FILE_NAME)
+    var deviceName: String
+        get() = prefs.getString(KEY_DEVICE_NAME, null)
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
-            ?: DEFAULT_BACKUP_FILE_NAME
+            ?: defaultDeviceName()
         set(value) {
-            val cleaned = value.trim().substringAfterLast('/')
-            val normalized = when {
-                cleaned.isEmpty() -> DEFAULT_BACKUP_FILE_NAME
-                cleaned.endsWith(".zip", ignoreCase = true) -> cleaned
-                else -> "$cleaned.zip"
-            }
-            prefs.edit { putString(KEY_BACKUP_FILE_NAME, normalized) }
+            val cleaned = WebDavConfig.sanitizeSegment(value).ifEmpty { defaultDeviceName() }
+            prefs.edit { putString(KEY_DEVICE_NAME, cleaned) }
+        }
+
+    var backupFilePrefix: String
+        get() = prefs.getString(KEY_BACKUP_PREFIX, DEFAULT_BACKUP_PREFIX)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: DEFAULT_BACKUP_PREFIX
+        set(value) {
+            val cleaned = WebDavConfig.sanitizeSegment(value).ifEmpty { DEFAULT_BACKUP_PREFIX }
+            prefs.edit { putString(KEY_BACKUP_PREFIX, cleaned) }
         }
 
     var lastSyncTime: Long
@@ -88,11 +122,16 @@ object WebDavPrefs {
         get() = prefs.getString(KEY_LAST_SYNC_DIRECTION, "").orEmpty()
         set(value) = prefs.edit { putString(KEY_LAST_SYNC_DIRECTION, value) }
 
+    var lastSyncFile: String
+        get() = prefs.getString(KEY_LAST_SYNC_FILE, "").orEmpty()
+        set(value) = prefs.edit { putString(KEY_LAST_SYNC_FILE, value) }
+
     fun getConfig(): WebDavConfig = WebDavConfig(
         serverUrl = serverUrl,
         username = username,
         password = password,
         remoteDir = remoteDir,
-        backupFileName = backupFileName
+        deviceName = deviceName,
+        backupFilePrefix = backupFilePrefix
     )
 }

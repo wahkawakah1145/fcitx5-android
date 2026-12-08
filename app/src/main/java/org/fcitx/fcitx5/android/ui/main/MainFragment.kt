@@ -86,6 +86,11 @@ class MainFragment : PaddingPreferenceFragment() {
             }
             addCategory("Android") {
                 addDestinationPreference(
+                    R.string.app_ui_appearance,
+                    R.drawable.ic_baseline_palette_24,
+                    SettingsRoute.AppTheme
+                )
+                addDestinationPreference(
                     R.string.theme,
                     R.drawable.ic_baseline_palette_24,
                     SettingsRoute.Theme
@@ -117,6 +122,11 @@ class MainFragment : PaddingPreferenceFragment() {
                     R.string.plugins,
                     R.drawable.ic_baseline_android_24,
                     SettingsRoute.Plugin
+                )
+                addDestinationPreference(
+                    R.string.typing_stats,
+                    R.drawable.ic_baseline_list_alt_24,
+                    SettingsRoute.TypingStats
                 )
                 addDestinationPreference(
                     R.string.advanced,

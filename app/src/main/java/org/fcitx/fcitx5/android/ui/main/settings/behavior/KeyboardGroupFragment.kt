@@ -324,6 +324,7 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
             GROUP_TOOLBAR to setOf(
                 "expand_toolbar_by_default", "toolbar_manually_toggled",
                 "inline_suggestions", "toolbar_num_row_on_password",
+                "candidate_bar_height", "candidate_bar_font_size",
                 "horizontal_candidate_style", "expanded_candidate_style",
                 "expanded_candidate_grid_span_count_portrait",
                 "show_voice_input_button", "preferred_voice_input",

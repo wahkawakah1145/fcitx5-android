@@ -6,15 +6,17 @@ package org.fcitx.fcitx5.android.ui.main.settings.behavior
 
 import android.os.Bundle
 import android.text.InputType
+import android.text.format.Formatter
 import android.widget.EditText
 import android.widget.FrameLayout
-import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.data.webdav.WebDavClient
 import org.fcitx.fcitx5.android.data.webdav.WebDavPrefs
 import org.fcitx.fcitx5.android.data.webdav.WebDavSyncManager
 import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
@@ -36,7 +38,8 @@ class WebDavSyncFragment : PaddingPreferenceFragment() {
     private lateinit var usernamePref: Preference
     private lateinit var passwordPref: Preference
     private lateinit var remoteDirPref: Preference
-    private lateinit var backupFileNamePref: Preference
+    private lateinit var deviceNamePref: Preference
+    private lateinit var backupPrefixPref: Preference
     private lateinit var syncStatusPref: Preference
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
@@ -119,24 +122,43 @@ class WebDavSyncFragment : PaddingPreferenceFragment() {
                 }
                 addPreference(remoteDirPref)
 
-                backupFileNamePref = Preference(ctx).apply {
+                deviceNamePref = Preference(ctx).apply {
                     isSingleLineTitle = false
                     isIconSpaceReserved = false
-                    setTitle(R.string.webdav_backup_filename)
+                    setTitle(R.string.webdav_device_name)
                     setOnPreferenceClickListener {
                         showTextInputDialog(
-                            titleRes = R.string.webdav_backup_filename,
-                            hintRes = R.string.webdav_backup_filename_hint,
-                            initialValue = WebDavPrefs.backupFileName,
+                            titleRes = R.string.webdav_device_name,
+                            hintRes = R.string.webdav_device_name_hint,
+                            initialValue = WebDavPrefs.deviceName,
                             inputType = InputType.TYPE_CLASS_TEXT
                         ) { value ->
-                            WebDavPrefs.backupFileName = value
+                            WebDavPrefs.deviceName = value
                             refreshSummaries()
                         }
                         true
                     }
                 }
-                addPreference(backupFileNamePref)
+                addPreference(deviceNamePref)
+
+                backupPrefixPref = Preference(ctx).apply {
+                    isSingleLineTitle = false
+                    isIconSpaceReserved = false
+                    setTitle(R.string.webdav_backup_prefix)
+                    setOnPreferenceClickListener {
+                        showTextInputDialog(
+                            titleRes = R.string.webdav_backup_prefix,
+                            hintRes = R.string.webdav_backup_prefix_hint,
+                            initialValue = WebDavPrefs.backupFilePrefix,
+                            inputType = InputType.TYPE_CLASS_TEXT
+                        ) { value ->
+                            WebDavPrefs.backupFilePrefix = value
+                            refreshSummaries()
+                        }
+                        true
+                    }
+                }
+                addPreference(backupPrefixPref)
 
                 addPreference(R.string.webdav_test_connection) {
                     testWebDavConnection()
@@ -163,7 +185,7 @@ class WebDavSyncFragment : PaddingPreferenceFragment() {
                     R.string.webdav_download_user_data,
                     R.string.webdav_download_user_data_summary
                 ) {
-                    confirmDownloadFromWebDav()
+                    pickBackupAndRestore()
                 }
             }
         }
@@ -176,18 +198,21 @@ class WebDavSyncFragment : PaddingPreferenceFragment() {
         usernamePref.summary = WebDavPrefs.username.ifEmpty { notSet }
         passwordPref.summary = if (WebDavPrefs.password.isEmpty()) notSet else "••••••••"
         remoteDirPref.summary = WebDavPrefs.remoteDir.ifEmpty { "/" }
-        backupFileNamePref.summary = WebDavPrefs.backupFileName
+        deviceNamePref.summary = WebDavPrefs.deviceName
+        backupPrefixPref.summary = "${WebDavPrefs.backupFilePrefix}_${WebDavPrefs.deviceName}_YYYYMMDD-HHMMSS.zip"
 
         val lastTime = WebDavPrefs.lastSyncTime
         syncStatusPref.summary = if (lastTime <= 0L) {
             getString(R.string.webdav_never_synced)
         } else {
             val formattedTime = formatDateTime(lastTime)
-            when (WebDavPrefs.lastSyncDirection) {
+            val fileSuffix = WebDavPrefs.lastSyncFile.takeIf { it.isNotEmpty() }?.let { "\n$it" }.orEmpty()
+            val base = when (WebDavPrefs.lastSyncDirection) {
                 WebDavPrefs.DIRECTION_UPLOAD -> getString(R.string.webdav_last_sync_upload, formattedTime)
                 WebDavPrefs.DIRECTION_DOWNLOAD -> getString(R.string.webdav_last_sync_download, formattedTime)
                 else -> formattedTime
             }
+            base + fileSuffix
         }
     }
 
@@ -212,7 +237,7 @@ class WebDavSyncFragment : PaddingPreferenceFragment() {
             setPadding(horizontalPadding, verticalPadding, horizontalPadding, 0)
             addView(editText)
         }
-        AlertDialog.Builder(ctx)
+        MaterialAlertDialogBuilder(ctx)
             .setTitle(titleRes)
             .setView(container)
             .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -226,12 +251,9 @@ class WebDavSyncFragment : PaddingPreferenceFragment() {
         val ctx = requireContext()
         lifecycleScope.withLoadingDialog(ctx) {
             WebDavSyncManager.testConnection()
-                .onSuccess { remoteInfo ->
-                    val message = if (remoteInfo != null) {
-                        val sizeText = remoteInfo.contentLength?.let { bytes ->
-                            android.text.format.Formatter.formatShortFileSize(ctx, bytes)
-                        } ?: "?"
-                        getString(R.string.webdav_test_success_with_backup, sizeText)
+                .onSuccess { backups ->
+                    val message = if (backups.isNotEmpty()) {
+                        getString(R.string.webdav_test_success_count, backups.size)
                     } else {
                         getString(R.string.webdav_test_success)
                     }
@@ -252,32 +274,67 @@ class WebDavSyncFragment : PaddingPreferenceFragment() {
                         save()
                     }
                 }
-            ).onSuccess { timestamp ->
+            ).onSuccess { result ->
                 refreshSummaries()
-                ctx.toast(getString(R.string.webdav_upload_success, formatDateTime(timestamp)))
+                ctx.toast(getString(R.string.webdav_upload_success, result.fileName))
             }.onFailure { e ->
                 ctx.toast(getString(R.string.webdav_upload_failed, e.localizedMessage ?: e.toString()))
             }
         }
     }
 
-    private fun confirmDownloadFromWebDav() {
+    private fun pickBackupAndRestore() {
         val ctx = requireContext()
-        AlertDialog.Builder(ctx)
-            .setIconAttribute(android.R.attr.alertDialogIcon)
-            .setTitle(R.string.webdav_download_user_data)
-            .setMessage(R.string.confirm_webdav_download_user_data)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                downloadFromWebDav()
+        lifecycleScope.withLoadingDialog(ctx) {
+            WebDavSyncManager.listRemoteBackups()
+                .onSuccess { backups ->
+                    if (backups.isEmpty()) {
+                        ctx.toast(getString(R.string.webdav_no_remote_backups))
+                        return@onSuccess
+                    }
+                    showBackupPickerDialog(backups)
+                }
+                .onFailure { e ->
+                    ctx.toast(getString(R.string.webdav_list_failed, e.localizedMessage ?: e.toString()))
+                }
+        }
+    }
+
+    private fun showBackupPickerDialog(backups: List<WebDavClient.RemoteBackupItem>) {
+        val ctx = requireContext()
+        val labels = backups.map { item ->
+            val meta = buildList {
+                item.contentLength?.let { add(Formatter.formatShortFileSize(ctx, it)) }
+                item.lastModified?.takeIf { it.isNotBlank() }?.let { add(it) }
+            }.joinToString(" · ")
+            if (meta.isNotEmpty()) "${item.fileName}\n$meta" else item.fileName
+        }.toTypedArray()
+
+        MaterialAlertDialogBuilder(ctx)
+            .setTitle(R.string.webdav_select_backup)
+            .setItems(labels) { _, which ->
+                confirmDownloadFromWebDav(backups[which].fileName)
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
-    private fun downloadFromWebDav() {
+    private fun confirmDownloadFromWebDav(fileName: String) {
+        val ctx = requireContext()
+        MaterialAlertDialogBuilder(ctx)
+            .setTitle(R.string.webdav_download_user_data)
+            .setMessage(getString(R.string.confirm_webdav_download_selected, fileName))
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                downloadFromWebDav(fileName)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun downloadFromWebDav(fileName: String) {
         val ctx = requireContext()
         lifecycleScope.withLoadingDialog(ctx) {
-            WebDavSyncManager.downloadAndImportUserData()
+            WebDavSyncManager.downloadAndImportUserData(fileName)
                 .onSuccess { metadata ->
                     refreshSummaries()
                     AppUtil.showRestartNotification(ctx)

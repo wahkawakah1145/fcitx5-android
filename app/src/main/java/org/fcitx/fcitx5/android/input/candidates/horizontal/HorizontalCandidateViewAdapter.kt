@@ -105,6 +105,7 @@ open class HorizontalCandidateViewAdapter(val theme: Theme) :
     @CallSuper
     override fun onBindViewHolder(holder: CandidateViewHolder, position: Int) {
         refreshCandidateFontIfNeeded()
+        holder.ui.applyConfiguredFontSize()
         holder.ui.applyConfiguredTypeface(candFont)
         holder.ui.setActive(position == activeIndex)
         holder.update(position + indexOffset, candidates[position])

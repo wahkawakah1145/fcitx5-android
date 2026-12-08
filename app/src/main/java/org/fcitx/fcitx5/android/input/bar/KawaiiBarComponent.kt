@@ -862,9 +862,8 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         service.inputView?.requestBlurRefresh()
     }
 
-    private val suggestionSize by lazy {
-        Size(ViewGroup.LayoutParams.WRAP_CONTENT, context.dp(HEIGHT))
-    }
+    private val suggestionSize: Size
+        get() = Size(ViewGroup.LayoutParams.WRAP_CONTENT, context.dp(currentHeightDp))
 
     private val directExecutor by lazy {
         Executor { it.run() }
@@ -923,6 +922,9 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
 
     companion object {
         const val HEIGHT = 40
+
+        val currentHeightDp: Int
+            get() = AppPrefs.getInstance().keyboard.candidateBarHeight.getValue().coerceIn(28, 72)
     }
 
     private fun updateButtonsState() {
