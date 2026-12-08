@@ -68,6 +68,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
 
     var swipeEnabled = false
     var swipeRepeatEnabled = false
+    var swipe2DDampingEnabled = false
     var swipeThresholdX = 24f
     var swipeThresholdY = 24f
 
@@ -246,8 +247,19 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                     }
                 }
                 if (!swipeEnabled || longPressTriggered || repeatStarted) return true
+                val dx = x - swipeLastX
+                val dy = y - swipeLastY
                 val countX = consumeSwipe(x, SwipeAxis.X)
                 val countY = consumeSwipe(y, SwipeAxis.Y)
+                if (swipe2DDampingEnabled) {
+                    val absDx = kotlin.math.abs(dx)
+                    val absDy = kotlin.math.abs(dy)
+                    if (countX != 0 && countY == 0 && absDx > absDy * 2f) {
+                        swipeYUnconsumed *= 0.4f
+                    } else if (countY != 0 && countX == 0 && absDy > absDx * 2f) {
+                        swipeXUnconsumed *= 0.4f
+                    }
+                }
                 dispatchGestureEvent(GestureType.Move, x, y, countX, countY)
                 swipeLastX = x
                 swipeLastY = y

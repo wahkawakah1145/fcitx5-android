@@ -707,6 +707,27 @@ class AltTextKeyView(
             AltTextLayoutMode.TopCenter -> applyTopCenterAltTextPosition()
             AltTextLayoutMode.Hidden -> applyNoAltTextPosition()
         }
+        if (isInLayout) {
+            val aw = appearanceView.width
+            val ah = appearanceView.height
+            if (aw > 0 && ah > 0) {
+                appearanceView.measure(
+                    MeasureSpec.makeMeasureSpec(aw, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(ah, MeasureSpec.EXACTLY)
+                )
+                appearanceView.layout(
+                    appearanceView.left,
+                    appearanceView.top,
+                    appearanceView.right,
+                    appearanceView.bottom
+                )
+            }
+            post {
+                if (isAttachedToWindow) {
+                    appearanceView.requestLayout()
+                }
+            }
+        }
     }
 
     fun refreshAltTextLayout() {
@@ -1020,6 +1041,27 @@ class ImageAltTextKeyView(
             AltTextLayoutMode.TopRight -> applyTopRightAltTextPosition()
             AltTextLayoutMode.TopCenter -> applyTopCenterAltTextPosition()
             AltTextLayoutMode.Hidden -> applyNoAltTextPosition()
+        }
+        if (isInLayout) {
+            val aw = appearanceView.width
+            val ah = appearanceView.height
+            if (aw > 0 && ah > 0) {
+                appearanceView.measure(
+                    MeasureSpec.makeMeasureSpec(aw, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(ah, MeasureSpec.EXACTLY)
+                )
+                appearanceView.layout(
+                    appearanceView.left,
+                    appearanceView.top,
+                    appearanceView.right,
+                    appearanceView.bottom
+                )
+            }
+            post {
+                if (isAttachedToWindow) {
+                    appearanceView.requestLayout()
+                }
+            }
         }
     }
 

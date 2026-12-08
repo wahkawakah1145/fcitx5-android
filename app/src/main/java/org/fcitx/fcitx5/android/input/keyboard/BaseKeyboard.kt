@@ -191,6 +191,8 @@ abstract class BaseKeyboard(
     }
 
     private var lastSplitLandscapeState = false
+    private var pendingSplitReload = false
+    private var pendingSizeChangeRelayout = false
 
     private class TouchTarget(val view: KeyView)
 
@@ -345,6 +347,10 @@ abstract class BaseKeyboard(
         keyRows = if (cachedRows != null && cachedRows.defs === rows &&
             registerReusableRowState(rows, cachedRows.containers)
         ) {
+            cachedRows.containers.forEach { row ->
+                row.forceLayout()
+                row.children.forEach { it.forceLayout() }
+            }
             cachedRows.containers
         } else {
             val built = rows.map { row ->
@@ -1119,63 +1125,40 @@ abstract class BaseKeyboard(
                 spaceKeys.add(this)
                 swipeEnabled = spaceSwipeMoveCursor.getValue()
                 swipeRepeatEnabled = true
+                swipe2DDampingEnabled = true
                 swipeThresholdX = selectionSwipeThreshold
-                // Use a larger threshold for Y axis to avoid accidental up/down triggers
-                // when user intends to swipe left/right
-                swipeThresholdY = selectionSwipeThreshold * 1.5f
-                // Track the locked swipe direction to avoid conflicting gestures
-                var swipeDirectionLocked: SwipeAxis? = null
+                // Use a slightly larger threshold for Y axis to match line height vs char width
+                // while allowing free 4-way movement in a single press without axis lock
+                swipeThresholdY = selectionSwipeThreshold * 1.8f
                 onGestureListener = OnGestureListener { view, event ->
                     when (event.type) {
                         GestureType.Move -> {
                             val countX = event.countX
                             val countY = event.countY
-
-                            // Lock direction on first swipe
-                            if (swipeDirectionLocked == null && (countX != 0 || countY != 0)) {
-                                swipeDirectionLocked = if (kotlin.math.abs(countX) >= kotlin.math.abs(countY)) {
-                                    SwipeAxis.X
-                                } else {
-                                    SwipeAxis.Y
+                            var handled = false
+                            if (countX != 0) {
+                                val sym =
+                                    if (countX > 0) FcitxKeyMapping.FcitxKey_Right else FcitxKeyMapping.FcitxKey_Left
+                                val action = KeyAction.SymAction(KeySym(sym), KeyStates.Virtual)
+                                repeat(countX.absoluteValue) {
+                                    onAction(action)
+                                    if (hapticOnRepeat) InputFeedbacks.hapticFeedback(view)
                                 }
+                                handled = true
                             }
-
-                            val handled = when (swipeDirectionLocked) {
-                                SwipeAxis.X -> {
-                                    if (countX != 0) {
-                                        val sym =
-                                            if (countX > 0) FcitxKeyMapping.FcitxKey_Right else FcitxKeyMapping.FcitxKey_Left
-                                        val action = KeyAction.SymAction(KeySym(sym), KeyStates.Virtual)
-                                        repeat(countX.absoluteValue) {
-                                            onAction(action)
-                                            if (hapticOnRepeat) InputFeedbacks.hapticFeedback(view)
-                                        }
-                                        true
-                                    } else {
-                                        false
-                                    }
+                            if (countY != 0) {
+                                val sym =
+                                    if (countY > 0) FcitxKeyMapping.FcitxKey_Down else FcitxKeyMapping.FcitxKey_Up
+                                val action = KeyAction.SymAction(KeySym(sym), KeyStates.Virtual)
+                                repeat(countY.absoluteValue) {
+                                    onAction(action)
+                                    if (hapticOnRepeat) InputFeedbacks.hapticFeedback(view)
                                 }
-                                SwipeAxis.Y -> {
-                                    if (countY != 0) {
-                                        val sym =
-                                            if (countY > 0) FcitxKeyMapping.FcitxKey_Down else FcitxKeyMapping.FcitxKey_Up
-                                        val action = KeyAction.SymAction(KeySym(sym), KeyStates.Virtual)
-                                        repeat(countY.absoluteValue) {
-                                            onAction(action)
-                                            if (hapticOnRepeat) InputFeedbacks.hapticFeedback(view)
-                                        }
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                }
-                                null -> false
+                                handled = true
                             }
                             handled
                         }
                         GestureType.Up -> {
-                            // Reset direction lock on finger up
-                            swipeDirectionLocked = null
                             onAction(KeyAction.VoiceInputHoldEnd)
                             false
                         }
@@ -1875,14 +1858,49 @@ abstract class BaseKeyboard(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
 
-        // Re-evaluate split keyboard when view width changes
-        if (w != oldw) {
+        // Re-evaluate split keyboard when view width changes.
+        // Post the reload instead of mutating the view hierarchy synchronously inside
+        // onSizeChanged (which runs inside View.setFrame during layout) so newly attached
+        // rows are properly measured and never overlap at stale coordinates.
+        if (w > 0 && w != oldw) {
             val shouldSplit = splitKeyboardManager.shouldUseSplitKeyboard(w)
-            if (shouldSplit != lastSplitLandscapeState) {
-                reloadLayout()
-                reapplyTextScale()
-                onStyleRefreshFinished()
+            if (shouldSplit != lastSplitLandscapeState && !pendingSplitReload) {
+                pendingSplitReload = true
+                post {
+                    pendingSplitReload = false
+                    if (!isAttachedToWindow || width <= 0) return@post
+                    val currentShouldSplit = splitKeyboardManager.shouldUseSplitKeyboard(width)
+                    if (currentShouldSplit != lastSplitLandscapeState) {
+                        reloadLayout()
+                        reapplyTextScale()
+                        onStyleRefreshFinished()
+                        requestLayout()
+                        updateBounds()
+                    }
+                }
+            }
+        }
+
+        // When width or height changes (e.g. toggling floating/docked mode or resizing),
+        // force a clean child relayout on the next frame so cached ConstraintLayout rows
+        // and alt-text labels recalculate cleanly at the final dimensions.
+        if (w > 0 && h > 0 && (w != oldw || h != oldh) && !pendingSizeChangeRelayout) {
+            pendingSizeChangeRelayout = true
+            post {
+                pendingSizeChangeRelayout = false
+                if (!isAttachedToWindow || !::keyRows.isInitialized) return@post
+                keyRows.forEach { row ->
+                    row.forceLayout()
+                    row.children.forEach { child ->
+                        child.forceLayout()
+                        when (child) {
+                            is AltTextKeyView -> child.refreshAltTextLayout()
+                            is ImageAltTextKeyView -> child.refreshAltTextLayout()
+                        }
+                    }
+                }
                 requestLayout()
+                updateBounds()
             }
         }
 

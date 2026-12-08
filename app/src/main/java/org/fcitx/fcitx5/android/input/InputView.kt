@@ -1404,12 +1404,12 @@ class InputView(
         }
         lastOneHandGapRefreshAt = now
         val keyboard = windowManager.getEssentialWindow(KeyboardWindow) as? KeyboardWindow ?: return
-        if (!isDockedOneHandMode) {
-            keyboard.setHorizontalGapScale(1f)
-            return
+        val containerWidth = oneHandContainerWidth.coerceAtLeast(1)
+        val scale = when {
+            isDockedOneHandMode -> resolveOneHandWidth().toFloat() / containerWidth.toFloat()
+            isEffectiveFloating -> resolveFloatingWidth().toFloat() / containerWidth.toFloat()
+            else -> 1f
         }
-        val containerWidth = oneHandContainerWidth
-        val scale = resolveOneHandWidth().toFloat() / containerWidth.toFloat()
         keyboard.setHorizontalGapScale(scale)
     }
 
@@ -1907,6 +1907,7 @@ class InputView(
         keyboardView.updateLayoutParams<ConstraintLayout.LayoutParams> {
             width = resolveFloatingWidth()
         }
+        updateOneHandGapScale()
         refreshKeyboardBounds()
         keyboardView.invalidateOutline()
         // Force layout pass to update positions
@@ -2191,18 +2192,22 @@ class InputView(
         updateOneHandHandleVisibility()
         updateKeyboardSize() // Add this to refresh padding/height based on new state
         updateOneHandGapScale(force = true)
-        // Rebuild the current keyboard so alt-text (punctuation) positions are
-        // recomputed from a clean state at the final size. The one-hand toggle gets
-        // this for free via setHorizontalGapScale -> refreshStyle, but the floating
-        // toggle keeps the gap scale at 1f, so without this a top-center label can
-        // get stuck in the top-right fallback after returning from floating mode.
-        (windowManager.getEssentialWindow(KeyboardWindow) as? KeyboardWindow)?.refreshCurrentKeyboard()
         service.updateFullscreenMode()
-        // Force layout update
+        // Force layout update first so keyboardView & windowManager.view receive their
+        // final floating/docked dimensions before rebuilding the current keyboard.
         requestLayout()
         // Trigger insets update
         service.window.window?.decorView?.requestLayout()
         updateAuxBarPosition()
+        // Rebuild the current keyboard after the new floating/docked size is measured,
+        // clearing cached rows so keys and alt-text labels lay out cleanly without overlapping.
+        keyboardView.post {
+            val kw = windowManager.getEssentialWindow(KeyboardWindow) as? KeyboardWindow
+            kw?.currentKeyboard?.clearReusableRowsCache()
+            kw?.refreshCurrentKeyboard()
+            refreshKeyboardBounds(hierarchyChanged = true)
+            updateHandlePosition()
+        }
     }
 
     private fun restoreFloatingAndOneHandState() {
@@ -3175,6 +3180,13 @@ class InputView(
                 endToStart = unset
                 startOfParent()
                 endOfParent()
+            }
+            kawaiiBar.view.updateLayoutParams<LayoutParams> {
+                width = LayoutParams.MATCH_PARENT
+                startToEnd = unset
+                endToStart = unset
+                startToStart = ConstraintLayout.LayoutParams.PARENT_ID
+                endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
             }
         } else {
             leftPaddingSpace.visibility = VISIBLE

@@ -9,6 +9,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.encodeToStream
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.data.webdav.WebDavPrefs
 import org.fcitx.fcitx5.android.utils.Const
 import org.fcitx.fcitx5.android.utils.appContext
 import org.fcitx.fcitx5.android.utils.errorRuntime
@@ -83,6 +84,8 @@ object UserDataManager {
             }
             if (!f.isFile) return@forEach
             val mappedRelated = when {
+                // Never export WebDAV credentials into backup archives
+                f.name == WebDavPrefs.PREFS_FILE_NAME -> return@forEach
                 f.name == currentPrefsFileName ->
                     related.substring(0, related.length - f.name.length) + canonicalPrefsFileName
                 // Skip other variants' preferences files to avoid confusion on import.
@@ -169,6 +172,9 @@ object UserDataManager {
         // Copy files, renaming the exported package-specific file to current package name
         source.listFiles()?.forEach { sourceFile ->
             when {
+                sourceFile.name == WebDavPrefs.PREFS_FILE_NAME -> {
+                    // Preserve local WebDAV configuration across restores
+                }
                 sourceFile == exportedPrefsFile -> {
                     sourceFile.copyTo(File(target, "${currentPkgName}_preferences.xml"), overwrite = true)
                 }

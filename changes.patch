@@ -1,0 +1,1259 @@
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/InputView.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/InputView.kt
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/InputView.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/InputView.kt
+@@ -1404,12 +1404,12 @@
+         }
+         lastOneHandGapRefreshAt = now
+         val keyboard = windowManager.getEssentialWindow(KeyboardWindow) as? KeyboardWindow ?: return
+-        if (!isDockedOneHandMode) {
+-            keyboard.setHorizontalGapScale(1f)
+-            return
++        val containerWidth = oneHandContainerWidth.coerceAtLeast(1)
++        val scale = when {
++            isDockedOneHandMode -> resolveOneHandWidth().toFloat() / containerWidth.toFloat()
++            isEffectiveFloating -> resolveFloatingWidth().toFloat() / containerWidth.toFloat()
++            else -> 1f
+         }
+-        val containerWidth = oneHandContainerWidth
+-        val scale = resolveOneHandWidth().toFloat() / containerWidth.toFloat()
+         keyboard.setHorizontalGapScale(scale)
+     }
+ 
+@@ -1907,6 +1907,7 @@
+         keyboardView.updateLayoutParams<ConstraintLayout.LayoutParams> {
+             width = resolveFloatingWidth()
+         }
++        updateOneHandGapScale()
+         refreshKeyboardBounds()
+         keyboardView.invalidateOutline()
+         // Force layout pass to update positions
+@@ -2191,18 +2192,22 @@
+         updateOneHandHandleVisibility()
+         updateKeyboardSize() // Add this to refresh padding/height based on new state
+         updateOneHandGapScale(force = true)
+-        // Rebuild the current keyboard so alt-text (punctuation) positions are
+-        // recomputed from a clean state at the final size. The one-hand toggle gets
+-        // this for free via setHorizontalGapScale -> refreshStyle, but the floating
+-        // toggle keeps the gap scale at 1f, so without this a top-center label can
+-        // get stuck in the top-right fallback after returning from floating mode.
+-        (windowManager.getEssentialWindow(KeyboardWindow) as? KeyboardWindow)?.refreshCurrentKeyboard()
+         service.updateFullscreenMode()
+-        // Force layout update
++        // Force layout update first so keyboardView & windowManager.view receive their
++        // final floating/docked dimensions before rebuilding the current keyboard.
+         requestLayout()
+         // Trigger insets update
+         service.window.window?.decorView?.requestLayout()
+         updateAuxBarPosition()
++        // Rebuild the current keyboard after the new floating/docked size is measured,
++        // clearing cached rows so keys and alt-text labels lay out cleanly without overlapping.
++        keyboardView.post {
++            val kw = windowManager.getEssentialWindow(KeyboardWindow) as? KeyboardWindow
++            kw?.currentKeyboard?.clearReusableRowsCache()
++            kw?.refreshCurrentKeyboard()
++            refreshKeyboardBounds(hierarchyChanged = true)
++            updateHandlePosition()
++        }
+     }
+ 
+     private fun restoreFloatingAndOneHandState() {
+@@ -3176,6 +3181,13 @@
+                 startOfParent()
+                 endOfParent()
+             }
++            kawaiiBar.view.updateLayoutParams<LayoutParams> {
++                width = LayoutParams.MATCH_PARENT
++                startToEnd = unset
++                endToStart = unset
++                startToStart = ConstraintLayout.LayoutParams.PARENT_ID
++                endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
++            }
+         } else {
+             leftPaddingSpace.visibility = VISIBLE
+             rightPaddingSpace.visibility = VISIBLE
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/BaseKeyboard.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/BaseKeyboard.kt
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/BaseKeyboard.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/BaseKeyboard.kt
+@@ -191,6 +191,8 @@
+     }
+ 
+     private var lastSplitLandscapeState = false
++    private var pendingSplitReload = false
++    private var pendingSizeChangeRelayout = false
+ 
+     private class TouchTarget(val view: KeyView)
+ 
+@@ -345,6 +347,10 @@
+         keyRows = if (cachedRows != null && cachedRows.defs === rows &&
+             registerReusableRowState(rows, cachedRows.containers)
+         ) {
++            cachedRows.containers.forEach { row ->
++                row.forceLayout()
++                row.children.forEach { it.forceLayout() }
++            }
+             cachedRows.containers
+         } else {
+             val built = rows.map { row ->
+@@ -1119,63 +1125,40 @@
+                 spaceKeys.add(this)
+                 swipeEnabled = spaceSwipeMoveCursor.getValue()
+                 swipeRepeatEnabled = true
++                swipe2DDampingEnabled = true
+                 swipeThresholdX = selectionSwipeThreshold
+-                // Use a larger threshold for Y axis to avoid accidental up/down triggers
+-                // when user intends to swipe left/right
+-                swipeThresholdY = selectionSwipeThreshold * 1.5f
+-                // Track the locked swipe direction to avoid conflicting gestures
+-                var swipeDirectionLocked: SwipeAxis? = null
++                // Use a slightly larger threshold for Y axis to match line height vs char width
++                // while allowing free 4-way movement in a single press without axis lock
++                swipeThresholdY = selectionSwipeThreshold * 1.8f
+                 onGestureListener = OnGestureListener { view, event ->
+                     when (event.type) {
+                         GestureType.Move -> {
+                             val countX = event.countX
+                             val countY = event.countY
+-
+-                            // Lock direction on first swipe
+-                            if (swipeDirectionLocked == null && (countX != 0 || countY != 0)) {
+-                                swipeDirectionLocked = if (kotlin.math.abs(countX) >= kotlin.math.abs(countY)) {
+-                                    SwipeAxis.X
+-                                } else {
+-                                    SwipeAxis.Y
++                            var handled = false
++                            if (countX != 0) {
++                                val sym =
++                                    if (countX > 0) FcitxKeyMapping.FcitxKey_Right else FcitxKeyMapping.FcitxKey_Left
++                                val action = KeyAction.SymAction(KeySym(sym), KeyStates.Virtual)
++                                repeat(countX.absoluteValue) {
++                                    onAction(action)
++                                    if (hapticOnRepeat) InputFeedbacks.hapticFeedback(view)
+                                 }
++                                handled = true
+                             }
+-
+-                            val handled = when (swipeDirectionLocked) {
+-                                SwipeAxis.X -> {
+-                                    if (countX != 0) {
+-                                        val sym =
+-                                            if (countX > 0) FcitxKeyMapping.FcitxKey_Right else FcitxKeyMapping.FcitxKey_Left
+-                                        val action = KeyAction.SymAction(KeySym(sym), KeyStates.Virtual)
+-                                        repeat(countX.absoluteValue) {
+-                                            onAction(action)
+-                                            if (hapticOnRepeat) InputFeedbacks.hapticFeedback(view)
+-                                        }
+-                                        true
+-                                    } else {
+-                                        false
+-                                    }
++                            if (countY != 0) {
++                                val sym =
++                                    if (countY > 0) FcitxKeyMapping.FcitxKey_Down else FcitxKeyMapping.FcitxKey_Up
++                                val action = KeyAction.SymAction(KeySym(sym), KeyStates.Virtual)
++                                repeat(countY.absoluteValue) {
++                                    onAction(action)
++                                    if (hapticOnRepeat) InputFeedbacks.hapticFeedback(view)
+                                 }
+-                                SwipeAxis.Y -> {
+-                                    if (countY != 0) {
+-                                        val sym =
+-                                            if (countY > 0) FcitxKeyMapping.FcitxKey_Down else FcitxKeyMapping.FcitxKey_Up
+-                                        val action = KeyAction.SymAction(KeySym(sym), KeyStates.Virtual)
+-                                        repeat(countY.absoluteValue) {
+-                                            onAction(action)
+-                                            if (hapticOnRepeat) InputFeedbacks.hapticFeedback(view)
+-                                        }
+-                                        true
+-                                    } else {
+-                                        false
+-                                    }
+-                                }
+-                                null -> false
++                                handled = true
+                             }
+                             handled
+                         }
+                         GestureType.Up -> {
+-                            // Reset direction lock on finger up
+-                            swipeDirectionLocked = null
+                             onAction(KeyAction.VoiceInputHoldEnd)
+                             false
+                         }
+@@ -1875,14 +1858,49 @@
+     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+         super.onSizeChanged(w, h, oldw, oldh)
+ 
+-        // Re-evaluate split keyboard when view width changes
+-        if (w != oldw) {
++        // Re-evaluate split keyboard when view width changes.
++        // Post the reload instead of mutating the view hierarchy synchronously inside
++        // onSizeChanged (which runs inside View.setFrame during layout) so newly attached
++        // rows are properly measured and never overlap at stale coordinates.
++        if (w > 0 && w != oldw) {
+             val shouldSplit = splitKeyboardManager.shouldUseSplitKeyboard(w)
+-            if (shouldSplit != lastSplitLandscapeState) {
+-                reloadLayout()
+-                reapplyTextScale()
+-                onStyleRefreshFinished()
++            if (shouldSplit != lastSplitLandscapeState && !pendingSplitReload) {
++                pendingSplitReload = true
++                post {
++                    pendingSplitReload = false
++                    if (!isAttachedToWindow || width <= 0) return@post
++                    val currentShouldSplit = splitKeyboardManager.shouldUseSplitKeyboard(width)
++                    if (currentShouldSplit != lastSplitLandscapeState) {
++                        reloadLayout()
++                        reapplyTextScale()
++                        onStyleRefreshFinished()
++                        requestLayout()
++                        updateBounds()
++                    }
++                }
++            }
++        }
++
++        // When width or height changes (e.g. toggling floating/docked mode or resizing),
++        // force a clean child relayout on the next frame so cached ConstraintLayout rows
++        // and alt-text labels recalculate cleanly at the final dimensions.
++        if (w > 0 && h > 0 && (w != oldw || h != oldh) && !pendingSizeChangeRelayout) {
++            pendingSizeChangeRelayout = true
++            post {
++                pendingSizeChangeRelayout = false
++                if (!isAttachedToWindow || !::keyRows.isInitialized) return@post
++                keyRows.forEach { row ->
++                    row.forceLayout()
++                    row.children.forEach { child ->
++                        child.forceLayout()
++                        when (child) {
++                            is AltTextKeyView -> child.refreshAltTextLayout()
++                            is ImageAltTextKeyView -> child.refreshAltTextLayout()
++                        }
++                    }
++                }
+                 requestLayout()
++                updateBounds()
+             }
+         }
+ 
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/CustomGestureView.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/CustomGestureView.kt
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/CustomGestureView.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/CustomGestureView.kt
+@@ -68,6 +68,7 @@
+ 
+     var swipeEnabled = false
+     var swipeRepeatEnabled = false
++    var swipe2DDampingEnabled = false
+     var swipeThresholdX = 24f
+     var swipeThresholdY = 24f
+ 
+@@ -246,8 +247,19 @@
+                     }
+                 }
+                 if (!swipeEnabled || longPressTriggered || repeatStarted) return true
++                val dx = x - swipeLastX
++                val dy = y - swipeLastY
+                 val countX = consumeSwipe(x, SwipeAxis.X)
+                 val countY = consumeSwipe(y, SwipeAxis.Y)
++                if (swipe2DDampingEnabled) {
++                    val absDx = kotlin.math.abs(dx)
++                    val absDy = kotlin.math.abs(dy)
++                    if (countX != 0 && countY == 0 && absDx > absDy * 2f) {
++                        swipeYUnconsumed *= 0.4f
++                    } else if (countY != 0 && countX == 0 && absDy > absDx * 2f) {
++                        swipeXUnconsumed *= 0.4f
++                    }
++                }
+                 dispatchGestureEvent(GestureType.Move, x, y, countX, countY)
+                 swipeLastX = x
+                 swipeLastY = y
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/KeyView.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/KeyView.kt
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/KeyView.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/KeyView.kt
+@@ -707,6 +707,27 @@
+             AltTextLayoutMode.TopCenter -> applyTopCenterAltTextPosition()
+             AltTextLayoutMode.Hidden -> applyNoAltTextPosition()
+         }
++        if (isInLayout) {
++            val aw = appearanceView.width
++            val ah = appearanceView.height
++            if (aw > 0 && ah > 0) {
++                appearanceView.measure(
++                    MeasureSpec.makeMeasureSpec(aw, MeasureSpec.EXACTLY),
++                    MeasureSpec.makeMeasureSpec(ah, MeasureSpec.EXACTLY)
++                )
++                appearanceView.layout(
++                    appearanceView.left,
++                    appearanceView.top,
++                    appearanceView.right,
++                    appearanceView.bottom
++                )
++            }
++            post {
++                if (isAttachedToWindow) {
++                    appearanceView.requestLayout()
++                }
++            }
++        }
+     }
+ 
+     fun refreshAltTextLayout() {
+@@ -1021,6 +1042,27 @@
+             AltTextLayoutMode.TopCenter -> applyTopCenterAltTextPosition()
+             AltTextLayoutMode.Hidden -> applyNoAltTextPosition()
+         }
++        if (isInLayout) {
++            val aw = appearanceView.width
++            val ah = appearanceView.height
++            if (aw > 0 && ah > 0) {
++                appearanceView.measure(
++                    MeasureSpec.makeMeasureSpec(aw, MeasureSpec.EXACTLY),
++                    MeasureSpec.makeMeasureSpec(ah, MeasureSpec.EXACTLY)
++                )
++                appearanceView.layout(
++                    appearanceView.left,
++                    appearanceView.top,
++                    appearanceView.right,
++                    appearanceView.bottom
++                )
++            }
++            post {
++                if (isAttachedToWindow) {
++                    appearanceView.requestLayout()
++                }
++            }
++        }
+     }
+ 
+     fun refreshAltTextLayout() {
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/data/UserDataManager.kt b/app/src/main/java/org/fcitx/fcitx5/android/data/UserDataManager.kt
+--- a/app/src/main/java/org/fcitx/fcitx5/android/data/UserDataManager.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/data/UserDataManager.kt
+@@ -9,6 +9,7 @@
+ import kotlinx.serialization.json.Json
+ import kotlinx.serialization.json.encodeToStream
+ import org.fcitx.fcitx5.android.R
++import org.fcitx.fcitx5.android.data.webdav.WebDavPrefs
+ import org.fcitx.fcitx5.android.utils.Const
+ import org.fcitx.fcitx5.android.utils.appContext
+ import org.fcitx.fcitx5.android.utils.errorRuntime
+@@ -83,6 +84,8 @@
+             }
+             if (!f.isFile) return@forEach
+             val mappedRelated = when {
++                // Never export WebDAV credentials into backup archives
++                f.name == WebDavPrefs.PREFS_FILE_NAME -> return@forEach
+                 f.name == currentPrefsFileName ->
+                     related.substring(0, related.length - f.name.length) + canonicalPrefsFileName
+                 // Skip other variants' preferences files to avoid confusion on import.
+@@ -169,6 +172,9 @@
+         // Copy files, renaming the exported package-specific file to current package name
+         source.listFiles()?.forEach { sourceFile ->
+             when {
++                sourceFile.name == WebDavPrefs.PREFS_FILE_NAME -> {
++                    // Preserve local WebDAV configuration across restores
++                }
+                 sourceFile == exportedPrefsFile -> {
+                     sourceFile.copyTo(File(target, "${currentPkgName}_preferences.xml"), overwrite = true)
+                 }
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavPrefs.kt b/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavPrefs.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavPrefs.kt
+@@ -0,0 +1,98 @@
++/*
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
++ */
++package org.fcitx.fcitx5.android.data.webdav
++
++import android.content.Context
++import android.content.SharedPreferences
++import androidx.core.content.edit
++import org.fcitx.fcitx5.android.utils.appContext
++
++data class WebDavConfig(
++    val serverUrl: String,
++    val username: String,
++    val password: String,
++    val remoteDir: String,
++    val backupFileName: String
++) {
++    val isConfigured: Boolean
++        get() = serverUrl.isNotBlank() && backupFileName.isNotBlank()
++}
++
++/**
++ * Stores WebDAV connection settings in a dedicated SharedPreferences file
++ * (`webdav_sync_prefs.xml`) that is excluded from user-data zip export/import,
++ * so credentials are never leaked into backup archives and restoring an older
++ * backup never overwrites the device's current WebDAV configuration.
++ */
++object WebDavPrefs {
++
++    const val PREFS_NAME = "webdav_sync_prefs"
++    const val PREFS_FILE_NAME = "$PREFS_NAME.xml"
++
++    private const val KEY_SERVER_URL = "server_url"
++    private const val KEY_USERNAME = "username"
++    private const val KEY_PASSWORD = "password"
++    private const val KEY_REMOTE_DIR = "remote_dir"
++    private const val KEY_BACKUP_FILE_NAME = "backup_file_name"
++    private const val KEY_LAST_SYNC_TIME = "last_sync_time"
++    private const val KEY_LAST_SYNC_DIRECTION = "last_sync_direction"
++
++    const val DEFAULT_REMOTE_DIR = "fcitx5-android"
++    const val DEFAULT_BACKUP_FILE_NAME = "fcitx5-android-backup.zip"
++
++    const val DIRECTION_UPLOAD = "upload"
++    const val DIRECTION_DOWNLOAD = "download"
++
++    private val prefs: SharedPreferences by lazy {
++        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
++    }
++
++    var serverUrl: String
++        get() = prefs.getString(KEY_SERVER_URL, "")?.trim().orEmpty()
++        set(value) = prefs.edit { putString(KEY_SERVER_URL, value.trim()) }
++
++    var username: String
++        get() = prefs.getString(KEY_USERNAME, "")?.trim().orEmpty()
++        set(value) = prefs.edit { putString(KEY_USERNAME, value.trim()) }
++
++    var password: String
++        get() = prefs.getString(KEY_PASSWORD, "").orEmpty()
++        set(value) = prefs.edit { putString(KEY_PASSWORD, value) }
++
++    var remoteDir: String
++        get() = prefs.getString(KEY_REMOTE_DIR, DEFAULT_REMOTE_DIR)?.trim().orEmpty()
++        set(value) = prefs.edit { putString(KEY_REMOTE_DIR, value.trim().trim('/')) }
++
++    var backupFileName: String
++        get() = prefs.getString(KEY_BACKUP_FILE_NAME, DEFAULT_BACKUP_FILE_NAME)
++            ?.trim()
++            ?.takeIf { it.isNotEmpty() }
++            ?: DEFAULT_BACKUP_FILE_NAME
++        set(value) {
++            val cleaned = value.trim().substringAfterLast('/')
++            val normalized = when {
++                cleaned.isEmpty() -> DEFAULT_BACKUP_FILE_NAME
++                cleaned.endsWith(".zip", ignoreCase = true) -> cleaned
++                else -> "$cleaned.zip"
++            }
++            prefs.edit { putString(KEY_BACKUP_FILE_NAME, normalized) }
++        }
++
++    var lastSyncTime: Long
++        get() = prefs.getLong(KEY_LAST_SYNC_TIME, 0L)
++        set(value) = prefs.edit { putLong(KEY_LAST_SYNC_TIME, value) }
++
++    var lastSyncDirection: String
++        get() = prefs.getString(KEY_LAST_SYNC_DIRECTION, "").orEmpty()
++        set(value) = prefs.edit { putString(KEY_LAST_SYNC_DIRECTION, value) }
++
++    fun getConfig(): WebDavConfig = WebDavConfig(
++        serverUrl = serverUrl,
++        username = username,
++        password = password,
++        remoteDir = remoteDir,
++        backupFileName = backupFileName
++    )
++}
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavClient.kt b/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavClient.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavClient.kt
+@@ -0,0 +1,231 @@
++/*
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
++ */
++package org.fcitx.fcitx5.android.data.webdav
++
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++import okhttp3.Credentials
++import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
++import okhttp3.MediaType.Companion.toMediaType
++import okhttp3.OkHttpClient
++import okhttp3.Request
++import okhttp3.RequestBody.Companion.asRequestBody
++import okhttp3.RequestBody.Companion.toRequestBody
++import java.io.File
++import java.io.IOException
++import java.util.concurrent.TimeUnit
++
++object WebDavClient {
++
++    data class RemoteFileInfo(
++        val contentLength: Long?,
++        val lastModified: String?
++    )
++
++    private val xmlMediaType = "application/xml; charset=utf-8".toMediaType()
++    private val zipMediaType = "application/zip".toMediaType()
++
++    private const val PROPFIND_BODY =
++        """<?xml version="1.0" encoding="utf-8"?>
++<d:propfind xmlns:d="DAV:">
++  <d:prop>
++    <d:getlastmodified/>
++    <d:getcontentlength/>
++    <d:resourcetype/>
++  </d:prop>
++</d:propfind>"""
++
++    private val client: OkHttpClient by lazy {
++        OkHttpClient.Builder()
++            .connectTimeout(15, TimeUnit.SECONDS)
++            .readTimeout(60, TimeUnit.SECONDS)
++            .writeTimeout(60, TimeUnit.SECONDS)
++            .followRedirects(true)
++            .followSslRedirects(true)
++            .build()
++    }
++
++    private val contentLengthRegex =
++        Regex("""<[^:>]*:?getcontentlength[^>]*>\s*(\d+)\s*</[^:>]*:?getcontentlength>""", RegexOption.IGNORE_CASE)
++    private val lastModifiedRegex =
++        Regex("""<[^:>]*:?getlastmodified[^>]*>\s*([^<]+?)\s*</[^:>]*:?getlastmodified>""", RegexOption.IGNORE_CASE)
++
++    private fun normalizeBaseUrl(rawUrl: String): String {
++        val trimmed = rawUrl.trim().trimEnd('/')
++        if (trimmed.isEmpty()) throw IOException("WebDAV URL is empty")
++        val withScheme = if (trimmed.startsWith("http://", ignoreCase = true) ||
++            trimmed.startsWith("https://", ignoreCase = true)
++        ) {
++            trimmed
++        } else {
++            "https://$trimmed"
++        }
++        val parsed = withScheme.toHttpUrlOrNull()
++            ?: throw IOException("Invalid WebDAV URL: $rawUrl")
++        return parsed.toString().trimEnd('/')
++    }
++
++    private fun buildDirSegments(remoteDir: String): List<String> =
++        remoteDir.split('/').map { it.trim() }.filter { it.isNotEmpty() && it != "." && it != ".." }
++
++    private fun buildUrl(baseUrl: String, segments: List<String>, trailingSlash: Boolean = false): String {
++        val builder = baseUrl.toHttpUrlOrNull()?.newBuilder()
++            ?: throw IOException("Invalid WebDAV URL: $baseUrl")
++        segments.forEach { builder.addPathSegment(it) }
++        val built = builder.build().toString()
++        return if (trailingSlash && !built.endsWith("/")) "$built/" else built
++    }
++
++    private fun Request.Builder.applyAuth(config: WebDavConfig): Request.Builder {
++        if (config.username.isNotEmpty() || config.password.isNotEmpty()) {
++            header("Authorization", Credentials.basic(config.username, config.password, Charsets.UTF_8))
++        }
++        return this
++    }
++
++    private fun formatHttpError(action: String, code: Int, message: String): IOException {
++        return IOException("$action failed: HTTP $code ${message.trim()}".trim())
++    }
++
++    suspend fun testConnection(config: WebDavConfig): Result<Unit> = withContext(Dispatchers.IO) {
++        runCatching {
++            val baseUrl = normalizeBaseUrl(config.serverUrl)
++            val propfindReq = Request.Builder()
++                .url("$baseUrl/")
++                .applyAuth(config)
++                .header("Depth", "0")
++                .method("PROPFIND", PROPFIND_BODY.toRequestBody(xmlMediaType))
++                .build()
++            client.newCall(propfindReq).execute().use { resp ->
++                if (resp.isSuccessful || resp.code == 207) {
++                    return@runCatching
++                }
++                if (resp.code == 401 || resp.code == 403) {
++                    throw formatHttpError("WebDAV auth", resp.code, resp.message)
++                }
++                // Some WebDAV servers disallow PROPFIND at root but accept OPTIONS
++                val optionsReq = Request.Builder()
++                    .url("$baseUrl/")
++                    .applyAuth(config)
++                    .method("OPTIONS", null)
++                    .build()
++                client.newCall(optionsReq).execute().use { optResp ->
++                    if (!optResp.isSuccessful) {
++                        throw formatHttpError("WebDAV connection", optResp.code, optResp.message)
++                    }
++                }
++            }
++        }
++    }
++
++    suspend fun ensureDirectory(config: WebDavConfig): Result<Unit> = withContext(Dispatchers.IO) {
++        runCatching {
++            val baseUrl = normalizeBaseUrl(config.serverUrl)
++            val segments = buildDirSegments(config.remoteDir)
++            if (segments.isEmpty()) return@runCatching
++            val current = mutableListOf<String>()
++            for (segment in segments) {
++                current.add(segment)
++                val dirUrl = buildUrl(baseUrl, current, trailingSlash = true)
++                val req = Request.Builder()
++                    .url(dirUrl)
++                    .applyAuth(config)
++                    .method("MKCOL", ByteArray(0).toRequestBody(null))
++                    .build()
++                client.newCall(req).execute().use { resp ->
++                    // 201 Created: created now
++                    // 200/204/301/405/409: directory already exists on various WebDAV servers
++                    when (resp.code) {
++                        200, 201, 204, 301, 405, 409 -> Unit
++                        401, 403 -> throw formatHttpError("MKCOL", resp.code, resp.message)
++                        else -> if (!resp.isSuccessful) {
++                            throw formatHttpError("MKCOL", resp.code, resp.message)
++                        }
++                    }
++                }
++            }
++        }
++    }
++
++    suspend fun statBackupFile(config: WebDavConfig): Result<RemoteFileInfo?> = withContext(Dispatchers.IO) {
++        runCatching {
++            val baseUrl = normalizeBaseUrl(config.serverUrl)
++            val segments = buildDirSegments(config.remoteDir) + config.backupFileName
++            val fileUrl = buildUrl(baseUrl, segments, trailingSlash = false)
++            val req = Request.Builder()
++                .url(fileUrl)
++                .applyAuth(config)
++                .header("Depth", "0")
++                .method("PROPFIND", PROPFIND_BODY.toRequestBody(xmlMediaType))
++                .build()
++            client.newCall(req).execute().use { resp ->
++                when {
++                    resp.code == 404 -> null
++                    resp.isSuccessful || resp.code == 207 -> {
++                        val body = resp.body?.string().orEmpty()
++                        val length = contentLengthRegex.find(body)?.groupValues?.getOrNull(1)?.toLongOrNull()
++                        val modified = lastModifiedRegex.find(body)?.groupValues?.getOrNull(1)
++                        RemoteFileInfo(contentLength = length, lastModified = modified)
++                    }
++                    else -> throw formatHttpError("PROPFIND", resp.code, resp.message)
++                }
++            }
++        }
++    }
++
++    suspend fun uploadFile(config: WebDavConfig, localFile: File): Result<Unit> = withContext(Dispatchers.IO) {
++        runCatching {
++            ensureDirectory(config).getOrThrow()
++            val baseUrl = normalizeBaseUrl(config.serverUrl)
++            val segments = buildDirSegments(config.remoteDir) + config.backupFileName
++            val fileUrl = buildUrl(baseUrl, segments, trailingSlash = false)
++            val req = Request.Builder()
++                .url(fileUrl)
++                .applyAuth(config)
++                .put(localFile.asRequestBody(zipMediaType))
++                .build()
++            client.newCall(req).execute().use { resp ->
++                if (!resp.isSuccessful) {
++                    throw formatHttpError("PUT", resp.code, resp.message)
++                }
++            }
++        }
++    }
++
++    suspend fun downloadFile(config: WebDavConfig, destFile: File): Result<Unit> = withContext(Dispatchers.IO) {
++        runCatching {
++            val baseUrl = normalizeBaseUrl(config.serverUrl)
++            val segments = buildDirSegments(config.remoteDir) + config.backupFileName
++            val fileUrl = buildUrl(baseUrl, segments, trailingSlash = false)
++            val req = Request.Builder()
++                .url(fileUrl)
++                .applyAuth(config)
++                .get()
++                .build()
++            client.newCall(req).execute().use { resp ->
++                if (!resp.isSuccessful) {
++                    throw formatHttpError("GET", resp.code, resp.message)
++                }
++                val body = resp.body ?: throw IOException("Empty response body from WebDAV server")
++                val tmpFile = File(destFile.parentFile, "${destFile.name}.part")
++                try {
++                    body.byteStream().use { input ->
++                        tmpFile.outputStream().buffered().use { output ->
++                            input.copyTo(output)
++                        }
++                    }
++                    if (destFile.exists()) destFile.delete()
++                    if (!tmpFile.renameTo(destFile)) {
++                        tmpFile.copyTo(destFile, overwrite = true)
++                        tmpFile.delete()
++                    }
++                } catch (e: Exception) {
++                    tmpFile.delete()
++                    throw e
++                }
++            }
++        }
++    }
++}
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavSyncManager.kt b/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavSyncManager.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/org/fcitx/fcitx5/android/data/webdav/WebDavSyncManager.kt
+@@ -0,0 +1,115 @@
++/*
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
++ */
++package org.fcitx.fcitx5.android.data.webdav
++
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++import org.fcitx.fcitx5.android.R
++import org.fcitx.fcitx5.android.daemon.FcitxDaemon
++import org.fcitx.fcitx5.android.data.UserDataManager
++import org.fcitx.fcitx5.android.utils.appContext
++import org.fcitx.fcitx5.android.utils.errorRuntime
++import java.io.File
++import java.util.zip.ZipInputStream
++
++object WebDavSyncManager {
++
++    suspend fun testConnection(config: WebDavConfig = WebDavPrefs.getConfig()): Result<WebDavClient.RemoteFileInfo?> {
++        if (!config.isConfigured) {
++            return Result.failure(IllegalStateException(appContext.getString(R.string.webdav_not_configured)))
++        }
++        return runCatching {
++            WebDavClient.testConnection(config).getOrThrow()
++            WebDavClient.statBackupFile(config).getOrNull()
++        }
++    }
++
++    /**
++     * Flush Fcitx5 in-memory state via [saveFcitx], export user data to a temporary zip,
++     * and upload it to the configured WebDAV server.
++     */
++    suspend fun uploadUserData(
++        saveFcitx: suspend () -> Unit,
++        config: WebDavConfig = WebDavPrefs.getConfig()
++    ): Result<Long> {
++        if (!config.isConfigured) {
++            return Result.failure(IllegalStateException(appContext.getString(R.string.webdav_not_configured)))
++        }
++        return runCatching {
++            saveFcitx()
++            val timestamp = System.currentTimeMillis()
++            val tempFile = File.createTempFile("webdav_export_", ".zip", appContext.cacheDir)
++            try {
++                withContext(Dispatchers.IO) {
++                    tempFile.outputStream().use { out ->
++                        UserDataManager.export(out, timestamp).getOrThrow()
++                    }
++                }
++                WebDavClient.uploadFile(config, tempFile).getOrThrow()
++                WebDavPrefs.lastSyncTime = timestamp
++                WebDavPrefs.lastSyncDirection = WebDavPrefs.DIRECTION_UPLOAD
++                timestamp
++            } finally {
++                tempFile.delete()
++            }
++        }
++    }
++
++    /**
++     * Download the backup archive from WebDAV, validate it contains `metadata.json`,
++     * then safely stop Fcitx5 and import user data. Restarts Fcitx5 automatically if
++     * import fails after stopping the daemon.
++     */
++    suspend fun downloadAndImportUserData(
++        config: WebDavConfig = WebDavPrefs.getConfig()
++    ): Result<UserDataManager.Metadata> {
++        if (!config.isConfigured) {
++            return Result.failure(IllegalStateException(appContext.getString(R.string.webdav_not_configured)))
++        }
++        return runCatching {
++            val tempFile = File.createTempFile("webdav_import_", ".zip", appContext.cacheDir)
++            var fcitxStopped = false
++            try {
++                // Download and validate zip archive BEFORE stopping Fcitx5
++                WebDavClient.downloadFile(config, tempFile).getOrThrow()
++                val hasMetadata = withContext(Dispatchers.IO) {
++                    var found = false
++                    ZipInputStream(tempFile.inputStream().buffered()).use { zis ->
++                        while (true) {
++                            val entry = zis.nextEntry ?: break
++                            if (entry.name == "metadata.json") {
++                                found = true
++                                break
++                            }
++                        }
++                    }
++                    found
++                }
++                if (!hasMetadata) {
++                    errorRuntime(R.string.exception_user_data_metadata)
++                }
++
++                // Stop Fcitx5 before overwriting local user data files
++                FcitxDaemon.stopFcitx()
++                fcitxStopped = true
++                val metadata = withContext(Dispatchers.IO) {
++                    tempFile.inputStream().buffered().use { input ->
++                        UserDataManager.import(input).getOrThrow()
++                    }
++                }
++                WebDavPrefs.lastSyncTime = System.currentTimeMillis()
++                WebDavPrefs.lastSyncDirection = WebDavPrefs.DIRECTION_DOWNLOAD
++                metadata
++            } catch (e: Exception) {
++                if (fcitxStopped) {
++                    FcitxDaemon.startFcitx()
++                }
++                throw e
++            } finally {
++                tempFile.delete()
++            }
++        }
++    }
++}
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/SettingsRoute.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/SettingsRoute.kt
+--- a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/SettingsRoute.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/SettingsRoute.kt
+@@ -31,6 +31,7 @@
+ import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardGroupFragment
+ import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardSettingsFragment
+ import org.fcitx.fcitx5.android.ui.main.settings.behavior.SymbolSettingsFragment
++import org.fcitx.fcitx5.android.ui.main.settings.behavior.WebDavSyncFragment
+ import org.fcitx.fcitx5.android.ui.main.settings.global.GlobalConfigFragment
+ import org.fcitx.fcitx5.android.ui.main.settings.im.InputMethodConfigFragment
+ import org.fcitx.fcitx5.android.ui.main.settings.im.InputMethodListFragment
+@@ -95,6 +96,9 @@
+     data object Advanced : SettingsRoute()
+ 
+     @Serializable
++    data object WebDavSync : SettingsRoute()
++
++    @Serializable
+     data object Developer : SettingsRoute()
+ 
+     @Serializable
+@@ -251,6 +255,9 @@
+             fragment<AdvancedSettingsFragment, Advanced> {
+                 label = ctx.getString(R.string.advanced)
+             }
++            fragment<WebDavSyncFragment, WebDavSync> {
++                label = ctx.getString(R.string.webdav_sync)
++            }
+             fragment<DeveloperFragment, Developer> {
+                 label = ctx.getString(R.string.developer)
+             }
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt
+--- a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt
+@@ -10,6 +10,7 @@
+ import androidx.activity.result.contract.ActivityResultContracts
+ import androidx.appcompat.app.AlertDialog
+ import androidx.fragment.app.activityViewModels
++import androidx.navigation.fragment.findNavController
+ import androidx.lifecycle.lifecycleScope
+ import androidx.preference.Preference
+ import androidx.preference.PreferenceScreen
+@@ -24,6 +25,7 @@
+ import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceFragment
+ import org.fcitx.fcitx5.android.ui.common.withLoadingDialog
+ import org.fcitx.fcitx5.android.ui.main.MainViewModel
++import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
+ import org.fcitx.fcitx5.android.utils.AppUtil
+ import org.fcitx.fcitx5.android.utils.addPreference
+ import org.fcitx.fcitx5.android.utils.buildDocumentsProviderIntent
+@@ -163,5 +165,11 @@
+                 .setNegativeButton(android.R.string.cancel, null)
+                 .show()
+         }
++        screen.addPreference(
++            R.string.webdav_sync,
++            R.string.webdav_sync_summary
++        ) {
++            findNavController().navigate(SettingsRoute.WebDavSync)
++        }
+     }
+ }
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/WebDavSyncFragment.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/WebDavSyncFragment.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/WebDavSyncFragment.kt
+@@ -0,0 +1,296 @@
++/*
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
++ */
++package org.fcitx.fcitx5.android.ui.main.settings.behavior
++
++import android.os.Bundle
++import android.text.InputType
++import android.widget.EditText
++import android.widget.FrameLayout
++import androidx.appcompat.app.AlertDialog
++import androidx.fragment.app.activityViewModels
++import androidx.lifecycle.lifecycleScope
++import androidx.preference.Preference
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.launch
++import org.fcitx.fcitx5.android.R
++import org.fcitx.fcitx5.android.data.webdav.WebDavPrefs
++import org.fcitx.fcitx5.android.data.webdav.WebDavSyncManager
++import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
++import org.fcitx.fcitx5.android.ui.common.withLoadingDialog
++import org.fcitx.fcitx5.android.ui.main.MainViewModel
++import org.fcitx.fcitx5.android.utils.AppUtil
++import org.fcitx.fcitx5.android.utils.addCategory
++import org.fcitx.fcitx5.android.utils.addPreference
++import org.fcitx.fcitx5.android.utils.formatDateTime
++import org.fcitx.fcitx5.android.utils.importErrorDialog
++import org.fcitx.fcitx5.android.utils.toast
++import splitties.dimensions.dp
++
++class WebDavSyncFragment : PaddingPreferenceFragment() {
++
++    private val viewModel: MainViewModel by activityViewModels()
++
++    private lateinit var serverUrlPref: Preference
++    private lateinit var usernamePref: Preference
++    private lateinit var passwordPref: Preference
++    private lateinit var remoteDirPref: Preference
++    private lateinit var backupFileNamePref: Preference
++    private lateinit var syncStatusPref: Preference
++
++    override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
++        val ctx = requireContext()
++        preferenceScreen = preferenceManager.createPreferenceScreen(ctx).apply {
++            addCategory(R.string.webdav_server_settings) {
++                serverUrlPref = Preference(ctx).apply {
++                    isSingleLineTitle = false
++                    isIconSpaceReserved = false
++                    setTitle(R.string.webdav_server_url)
++                    setOnPreferenceClickListener {
++                        showTextInputDialog(
++                            titleRes = R.string.webdav_server_url,
++                            hintRes = R.string.webdav_server_url_hint,
++                            initialValue = WebDavPrefs.serverUrl,
++                            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
++                        ) { value ->
++                            WebDavPrefs.serverUrl = value
++                            refreshSummaries()
++                        }
++                        true
++                    }
++                }
++                addPreference(serverUrlPref)
++
++                usernamePref = Preference(ctx).apply {
++                    isSingleLineTitle = false
++                    isIconSpaceReserved = false
++                    setTitle(R.string.webdav_username)
++                    setOnPreferenceClickListener {
++                        showTextInputDialog(
++                            titleRes = R.string.webdav_username,
++                            hintRes = R.string.webdav_username,
++                            initialValue = WebDavPrefs.username,
++                            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
++                        ) { value ->
++                            WebDavPrefs.username = value
++                            refreshSummaries()
++                        }
++                        true
++                    }
++                }
++                addPreference(usernamePref)
++
++                passwordPref = Preference(ctx).apply {
++                    isSingleLineTitle = false
++                    isIconSpaceReserved = false
++                    setTitle(R.string.webdav_password)
++                    setOnPreferenceClickListener {
++                        showTextInputDialog(
++                            titleRes = R.string.webdav_password,
++                            hintRes = R.string.webdav_password_hint,
++                            initialValue = WebDavPrefs.password,
++                            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
++                        ) { value ->
++                            WebDavPrefs.password = value
++                            refreshSummaries()
++                        }
++                        true
++                    }
++                }
++                addPreference(passwordPref)
++
++                remoteDirPref = Preference(ctx).apply {
++                    isSingleLineTitle = false
++                    isIconSpaceReserved = false
++                    setTitle(R.string.webdav_remote_dir)
++                    setOnPreferenceClickListener {
++                        showTextInputDialog(
++                            titleRes = R.string.webdav_remote_dir,
++                            hintRes = R.string.webdav_remote_dir_hint,
++                            initialValue = WebDavPrefs.remoteDir,
++                            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
++                        ) { value ->
++                            WebDavPrefs.remoteDir = value
++                            refreshSummaries()
++                        }
++                        true
++                    }
++                }
++                addPreference(remoteDirPref)
++
++                backupFileNamePref = Preference(ctx).apply {
++                    isSingleLineTitle = false
++                    isIconSpaceReserved = false
++                    setTitle(R.string.webdav_backup_filename)
++                    setOnPreferenceClickListener {
++                        showTextInputDialog(
++                            titleRes = R.string.webdav_backup_filename,
++                            hintRes = R.string.webdav_backup_filename_hint,
++                            initialValue = WebDavPrefs.backupFileName,
++                            inputType = InputType.TYPE_CLASS_TEXT
++                        ) { value ->
++                            WebDavPrefs.backupFileName = value
++                            refreshSummaries()
++                        }
++                        true
++                    }
++                }
++                addPreference(backupFileNamePref)
++
++                addPreference(R.string.webdav_test_connection) {
++                    testWebDavConnection()
++                }
++            }
++
++            addCategory(R.string.webdav_sync_actions) {
++                syncStatusPref = Preference(ctx).apply {
++                    isSingleLineTitle = false
++                    isIconSpaceReserved = false
++                    isSelectable = false
++                    setTitle(R.string.webdav_last_sync)
++                }
++                addPreference(syncStatusPref)
++
++                addPreference(
++                    R.string.webdav_upload_user_data,
++                    R.string.webdav_upload_user_data_summary
++                ) {
++                    uploadToWebDav()
++                }
++
++                addPreference(
++                    R.string.webdav_download_user_data,
++                    R.string.webdav_download_user_data_summary
++                ) {
++                    confirmDownloadFromWebDav()
++                }
++            }
++        }
++        refreshSummaries()
++    }
++
++    private fun refreshSummaries() {
++        val notSet = getString(R.string.webdav_not_set)
++        serverUrlPref.summary = WebDavPrefs.serverUrl.ifEmpty { notSet }
++        usernamePref.summary = WebDavPrefs.username.ifEmpty { notSet }
++        passwordPref.summary = if (WebDavPrefs.password.isEmpty()) notSet else "••••••••"
++        remoteDirPref.summary = WebDavPrefs.remoteDir.ifEmpty { "/" }
++        backupFileNamePref.summary = WebDavPrefs.backupFileName
++
++        val lastTime = WebDavPrefs.lastSyncTime
++        syncStatusPref.summary = if (lastTime <= 0L) {
++            getString(R.string.webdav_never_synced)
++        } else {
++            val formattedTime = formatDateTime(lastTime)
++            when (WebDavPrefs.lastSyncDirection) {
++                WebDavPrefs.DIRECTION_UPLOAD -> getString(R.string.webdav_last_sync_upload, formattedTime)
++                WebDavPrefs.DIRECTION_DOWNLOAD -> getString(R.string.webdav_last_sync_download, formattedTime)
++                else -> formattedTime
++            }
++        }
++    }
++
++    private fun showTextInputDialog(
++        titleRes: Int,
++        hintRes: Int,
++        initialValue: String,
++        inputType: Int,
++        onSave: (String) -> Unit
++    ) {
++        val ctx = requireContext()
++        val editText = EditText(ctx).apply {
++            setText(initialValue)
++            setHint(hintRes)
++            this.inputType = inputType
++            isSingleLine = true
++            setSelection(text?.length ?: 0)
++        }
++        val container = FrameLayout(ctx).apply {
++            val horizontalPadding = ctx.dp(20)
++            val verticalPadding = ctx.dp(8)
++            setPadding(horizontalPadding, verticalPadding, horizontalPadding, 0)
++            addView(editText)
++        }
++        AlertDialog.Builder(ctx)
++            .setTitle(titleRes)
++            .setView(container)
++            .setPositiveButton(android.R.string.ok) { _, _ ->
++                onSave(editText.text?.toString().orEmpty())
++            }
++            .setNegativeButton(android.R.string.cancel, null)
++            .show()
++    }
++
++    private fun testWebDavConnection() {
++        val ctx = requireContext()
++        lifecycleScope.withLoadingDialog(ctx) {
++            WebDavSyncManager.testConnection()
++                .onSuccess { remoteInfo ->
++                    val message = if (remoteInfo != null) {
++                        val sizeText = remoteInfo.contentLength?.let { bytes ->
++                            android.text.format.Formatter.formatShortFileSize(ctx, bytes)
++                        } ?: "?"
++                        getString(R.string.webdav_test_success_with_backup, sizeText)
++                    } else {
++                        getString(R.string.webdav_test_success)
++                    }
++                    ctx.toast(message)
++                }
++                .onFailure { e ->
++                    ctx.toast(getString(R.string.webdav_test_failed, e.localizedMessage ?: e.toString()))
++                }
++        }
++    }
++
++    private fun uploadToWebDav() {
++        val ctx = requireContext()
++        lifecycleScope.withLoadingDialog(ctx) {
++            WebDavSyncManager.uploadUserData(
++                saveFcitx = {
++                    viewModel.fcitx.runOnReady {
++                        save()
++                    }
++                }
++            ).onSuccess { timestamp ->
++                refreshSummaries()
++                ctx.toast(getString(R.string.webdav_upload_success, formatDateTime(timestamp)))
++            }.onFailure { e ->
++                ctx.toast(getString(R.string.webdav_upload_failed, e.localizedMessage ?: e.toString()))
++            }
++        }
++    }
++
++    private fun confirmDownloadFromWebDav() {
++        val ctx = requireContext()
++        AlertDialog.Builder(ctx)
++            .setIconAttribute(android.R.attr.alertDialogIcon)
++            .setTitle(R.string.webdav_download_user_data)
++            .setMessage(R.string.confirm_webdav_download_user_data)
++            .setPositiveButton(android.R.string.ok) { _, _ ->
++                downloadFromWebDav()
++            }
++            .setNegativeButton(android.R.string.cancel, null)
++            .show()
++    }
++
++    private fun downloadFromWebDav() {
++        val ctx = requireContext()
++        lifecycleScope.withLoadingDialog(ctx) {
++            WebDavSyncManager.downloadAndImportUserData()
++                .onSuccess { metadata ->
++                    refreshSummaries()
++                    AppUtil.showRestartNotification(ctx)
++                    val exportTime = formatDateTime(metadata.exportTime)
++                    ctx.toast(getString(R.string.user_data_imported, exportTime))
++                    lifecycleScope.launch {
++                        delay(400L)
++                        AppUtil.exit()
++                    }
++                }
++                .onFailure { e ->
++                    ctx.importErrorDialog(e)
++                }
++        }
++    }
++}
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -405,6 +405,36 @@
+     <string name="exception_user_data_package_name_mismatch">User data does not match current application (found: %1$s)</string>
+     <string name="user_data_imported">User data on %1$s has been imported, restarting…</string>
+     <string name="confirm_import_user_data">Import user data would override local settings and input history, and requires restarting the App for changes to take effect. Proceed?</string>
++    <string name="webdav_sync">WebDAV sync</string>
++    <string name="webdav_sync_summary">Sync user data backup with a WebDAV server</string>
++    <string name="webdav_server_settings">Server settings</string>
++    <string name="webdav_server_url">Server URL</string>
++    <string name="webdav_server_url_hint">e.g. https://dav.jianguoyun.com/dav/</string>
++    <string name="webdav_username">Username</string>
++    <string name="webdav_password">Password</string>
++    <string name="webdav_password_hint">Password or app-specific password</string>
++    <string name="webdav_remote_dir">Remote directory</string>
++    <string name="webdav_remote_dir_hint">e.g. fcitx5-android</string>
++    <string name="webdav_backup_filename">Backup file name</string>
++    <string name="webdav_backup_filename_hint">e.g. fcitx5-android-backup.zip</string>
++    <string name="webdav_not_set">Not set</string>
++    <string name="webdav_not_configured">Please configure WebDAV server URL first</string>
++    <string name="webdav_test_connection">Test connection</string>
++    <string name="webdav_test_success">Connected to WebDAV server (no remote backup yet)</string>
++    <string name="webdav_test_success_with_backup">Connected to WebDAV server (remote backup found: %1$s)</string>
++    <string name="webdav_test_failed">Connection failed: %1$s</string>
++    <string name="webdav_sync_actions">Data sync</string>
++    <string name="webdav_last_sync">Last sync</string>
++    <string name="webdav_never_synced">Never synced</string>
++    <string name="webdav_last_sync_upload">Uploaded at %1$s</string>
++    <string name="webdav_last_sync_download">Restored at %1$s</string>
++    <string name="webdav_upload_user_data">Upload user data to WebDAV</string>
++    <string name="webdav_upload_user_data_summary">Export current settings, dictionaries, and user data to WebDAV</string>
++    <string name="webdav_upload_success">Uploaded user data (%1$s)</string>
++    <string name="webdav_upload_failed">Upload failed: %1$s</string>
++    <string name="webdav_download_user_data">Download &amp; restore from WebDAV</string>
++    <string name="webdav_download_user_data_summary">Download backup from WebDAV and overwrite local user data</string>
++    <string name="confirm_webdav_download_user_data">Downloading and restoring user data from WebDAV will override local settings and input history, and requires restarting the App for changes to take effect. Proceed?</string>
+     <string name="restart_channel">App restart</string>
+     <string name="restart_notify_msg">App has been restarted, click here to open</string>
+     <string name="i_do_not_need_it">I don\'t need it</string>
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -388,6 +388,36 @@
+     <string name="exception_user_data_package_name_mismatch">用户数据与当前应用不匹配</string>
+     <string name="user_data_imported">已导入来自 %1$s 的用户数据，正在重启…</string>
+     <string name="confirm_import_user_data">导入用户数据会覆盖本地设置与输入历史，并且在重启应用后才能生效。继续吗？</string>
++    <string name="webdav_sync">WebDAV 同步</string>
++    <string name="webdav_sync_summary">通过 WebDAV 服务器同步备份与恢复用户数据</string>
++    <string name="webdav_server_settings">服务器配置</string>
++    <string name="webdav_server_url">服务器地址</string>
++    <string name="webdav_server_url_hint">例如 https://dav.jianguoyun.com/dav/</string>
++    <string name="webdav_username">用户名</string>
++    <string name="webdav_password">密码</string>
++    <string name="webdav_password_hint">登录密码或应用专用密码</string>
++    <string name="webdav_remote_dir">远端目录</string>
++    <string name="webdav_remote_dir_hint">例如 fcitx5-android</string>
++    <string name="webdav_backup_filename">备份文件名</string>
++    <string name="webdav_backup_filename_hint">例如 fcitx5-android-backup.zip</string>
++    <string name="webdav_not_set">未设置</string>
++    <string name="webdav_not_configured">请先配置 WebDAV 服务器地址</string>
++    <string name="webdav_test_connection">测试连接</string>
++    <string name="webdav_test_success">WebDAV 连接成功（远端暂无备份文件）</string>
++    <string name="webdav_test_success_with_backup">WebDAV 连接成功（已发现远端备份：%1$s）</string>
++    <string name="webdav_test_failed">连接失败：%1$s</string>
++    <string name="webdav_sync_actions">数据同步</string>
++    <string name="webdav_last_sync">上次同步</string>
++    <string name="webdav_never_synced">从未同步</string>
++    <string name="webdav_last_sync_upload">已于 %1$s 上传</string>
++    <string name="webdav_last_sync_download">已于 %1$s 恢复</string>
++    <string name="webdav_upload_user_data">上传用户数据到 WebDAV</string>
++    <string name="webdav_upload_user_data_summary">将当前设置、词库与用户数据打包上传至 WebDAV</string>
++    <string name="webdav_upload_success">用户数据已上传（%1$s）</string>
++    <string name="webdav_upload_failed">上传失败：%1$s</string>
++    <string name="webdav_download_user_data">从 WebDAV 下载并恢复</string>
++    <string name="webdav_download_user_data_summary">从 WebDAV 拉取备份并覆盖本地用户数据</string>
++    <string name="confirm_webdav_download_user_data">从 WebDAV 下载并恢复用户数据会覆盖本地设置与输入历史，并且在重启应用后才能生效。继续吗？</string>
+     <string name="restart_channel">应用重启</string>
+     <string name="restart_notify_msg">应用已被重启，点击此处打开</string>
+     <string name="i_do_not_need_it">我不需要</string>
