@@ -171,5 +171,8 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
         ) {
             findNavController().navigate(SettingsRoute.WebDavSync)
         }
+        screen.addPreference(R.string.developer) {
+            findNavController().navigate(SettingsRoute.Developer)
+        }
     }
 }

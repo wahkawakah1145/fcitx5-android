@@ -42,6 +42,14 @@ interface ClipboardDao {
     )
     fun searchEntries(query: String): PagingSource<Int, ClipboardEntry>
 
+    @Query(
+        "SELECT * FROM ${ClipboardEntry.TABLE_NAME} " +
+            "WHERE deleted=0 AND text NOT LIKE 'content://%' AND text NOT LIKE 'file://%' " +
+            "AND (:query = '' OR text LIKE '%' || :query || '%' OR originalText LIKE '%' || :query || '%') " +
+            "ORDER BY pinned DESC, timestamp DESC LIMIT :limit"
+    )
+    suspend fun searchEntriesList(query: String, limit: Int = 25): List<ClipboardEntry>
+
     @Query("SELECT * FROM ${ClipboardEntry.TABLE_NAME} WHERE pinned=1 AND deleted=0 ORDER BY timestamp DESC")
     fun favoriteEntries(): PagingSource<Int, ClipboardEntry>
 

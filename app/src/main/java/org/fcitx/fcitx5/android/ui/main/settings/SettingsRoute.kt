@@ -37,6 +37,7 @@ import org.fcitx.fcitx5.android.ui.main.settings.im.InputMethodConfigFragment
 import org.fcitx.fcitx5.android.ui.main.settings.im.InputMethodListFragment
 import org.fcitx.fcitx5.android.ui.main.settings.stats.TypingStatsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.theme.AppThemeSettingsFragment
+import org.fcitx.fcitx5.android.ui.main.settings.theme.AppearanceHubFragment
 import org.fcitx.fcitx5.android.ui.main.settings.theme.ThemeFragment
 import org.fcitx.fcitx5.android.utils.AppUtil
 import org.fcitx.fcitx5.android.utils.config.ConfigDescriptor
@@ -101,10 +102,16 @@ sealed class SettingsRoute : Parcelable {
     data object WebDavSync : SettingsRoute()
 
     @Serializable
+    data object AppearanceHub : SettingsRoute()
+
+    @Serializable
     data object AppTheme : SettingsRoute()
 
     @Serializable
     data object TypingStats : SettingsRoute()
+
+    @Serializable
+    data object SettingsSearch : SettingsRoute()
 
     @Serializable
     data object Developer : SettingsRoute()
@@ -241,8 +248,11 @@ sealed class SettingsRoute : Parcelable {
 
             /* ========== Android ========== */
 
+            fragment<AppearanceHubFragment, AppearanceHub> {
+                label = ctx.getString(R.string.appearance_and_theme)
+            }
             fragment<ThemeFragment, Theme> {
-                label = ctx.getString(R.string.theme)
+                label = ctx.getString(R.string.keyboard_theme)
             }
             fragment<KeyboardSettingsFragment, VirtualKeyboard> {
                 label = ctx.getString(R.string.virtual_keyboard)
@@ -267,10 +277,13 @@ sealed class SettingsRoute : Parcelable {
                 label = ctx.getString(R.string.webdav_sync)
             }
             fragment<AppThemeSettingsFragment, AppTheme> {
-                label = ctx.getString(R.string.app_ui_appearance)
+                label = ctx.getString(R.string.menu_appearance)
             }
             fragment<TypingStatsFragment, TypingStats> {
                 label = ctx.getString(R.string.typing_stats)
+            }
+            fragment<SettingsSearchFragment, SettingsSearch> {
+                label = ctx.getString(R.string.search_settings)
             }
             fragment<DeveloperFragment, Developer> {
                 label = ctx.getString(R.string.developer)

@@ -245,6 +245,8 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
 
     fun searchEntries(query: String) = clbDao.searchEntries(query)
 
+    suspend fun searchEntriesList(query: String, limit: Int = 25) = clbDao.searchEntriesList(query, limit)
+
     fun favoriteEntries() = clbDao.favoriteEntries()
 
     fun localTextEntries() = clbDao.textEntriesBySource(ClipboardEntry.SOURCE_LOCAL)

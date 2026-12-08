@@ -79,6 +79,7 @@ import org.fcitx.fcitx5.android.input.picker.symbolPicker
 import org.fcitx.fcitx5.android.input.popup.PopupComponent
 import org.fcitx.fcitx5.android.input.font.FontProviders
 import org.fcitx.fcitx5.android.input.preedit.PreeditComponent
+import org.fcitx.fcitx5.android.input.search.InputSearchOverlay
 import org.fcitx.fcitx5.android.input.status.ButtonsAdjustingWindow
 import org.fcitx.fcitx5.android.input.status.StatusAreaWindow
 import android.view.MotionEvent
@@ -1465,6 +1466,43 @@ class InputView(
         }
     }
 
+    private val inputSearchOverlay: InputSearchOverlay by lazy {
+        InputSearchOverlay(
+            ctx = context,
+            theme = theme,
+            scope = service.lifecycleScope,
+            onCommitResult = { text, isClipboard ->
+                if (isClipboard) {
+                    service.commitClipboardEntry(text)
+                } else {
+                    service.commitTextDirect(text)
+                }
+            },
+            onDismissed = {
+                requestLayout()
+            }
+        )
+    }
+
+    internal fun openInputSearch(mode: InputSearchOverlay.Mode) {
+        windowManager.attachWindow(KeyboardWindow)
+        inputSearchOverlay.show(mode)
+        inputSearchOverlay.view.bringToFront()
+        requestLayout()
+    }
+
+    internal fun dismissInputSearch() {
+        inputSearchOverlay.hide()
+    }
+
+    internal fun onSearchCommitText(text: String): Boolean {
+        return inputSearchOverlay.onKeyboardCommit(text)
+    }
+
+    internal fun onSearchBackspace(): Boolean {
+        return inputSearchOverlay.onKeyboardBackspace()
+    }
+
     private val scope = DynamicScope()
     private val broadcaster = InputBroadcaster()
     private val popup = PopupComponent()
@@ -2475,6 +2513,19 @@ class InputView(
         if (auxBarRectForRegion != null) {
             outRegion.op(auxBarRectForRegion, Region.Op.UNION)
         }
+        if (inputSearchOverlay.isActive && inputSearchOverlay.view.visibility == View.VISIBLE) {
+            val loc = IntArray(2)
+            inputSearchOverlay.view.getLocationInWindow(loc)
+            val searchRect = Rect(
+                loc[0],
+                loc[1],
+                loc[0] + inputSearchOverlay.view.width,
+                loc[1] + inputSearchOverlay.view.height
+            )
+            if (!searchRect.isEmpty) {
+                outRegion.op(searchRect, Region.Op.UNION)
+            }
+        }
     }
 
     private fun auxBarContentWidth(): Int {
@@ -2621,6 +2672,19 @@ class InputView(
         }
         if (auxBarRectForRegion != null) {
             outRegion.op(auxBarRectForRegion, Region.Op.UNION)
+        }
+        if (inputSearchOverlay.isActive && inputSearchOverlay.view.visibility == View.VISIBLE) {
+            val loc = IntArray(2)
+            inputSearchOverlay.view.getLocationInWindow(loc)
+            val searchRect = Rect(
+                loc[0],
+                loc[1],
+                loc[0] + inputSearchOverlay.view.width,
+                loc[1] + inputSearchOverlay.view.height
+            )
+            if (!searchRect.isEmpty) {
+                outRegion.op(searchRect, Region.Op.UNION)
+            }
         }
     }
 
@@ -2932,6 +2996,11 @@ class InputView(
         add(preedit.ui.root, lParams(matchParent, wrapContent) {
             bottomToTop = keyboardView.id
             centerHorizontally()
+        })
+        add(inputSearchOverlay.view, lParams(0, wrapContent) {
+            startToStart = keyboardView.id
+            endToEnd = keyboardView.id
+            bottomToTop = keyboardView.id
         })
         add(keyboardView, lParams(matchParent, wrapContent) {
             centerHorizontally()

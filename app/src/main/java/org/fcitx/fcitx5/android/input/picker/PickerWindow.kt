@@ -177,7 +177,11 @@ class PickerWindow(
     private val searchBarExtension: View by lazy {
         val searchBtn = ToolButton(context, R.drawable.ic_baseline_search_24, theme).apply {
             contentDescription = context.getString(R.string.picker_search_hint)
-            setOnClickListener { showPickerSearchDialog() }
+            setOnClickListener {
+                service.inputView?.openInputSearch(
+                    org.fcitx.fcitx5.android.input.search.InputSearchOverlay.Mode.EMOJI_SYMBOL
+                )
+            }
         }
         context.horizontalLayout {
             add(pickerLayout.tabsUi.root, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))

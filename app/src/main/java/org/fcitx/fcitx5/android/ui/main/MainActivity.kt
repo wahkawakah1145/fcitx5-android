@@ -14,8 +14,11 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import kotlin.math.abs
+import android.graphics.Bitmap
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.SeekBar
+import androidx.core.view.drawToBitmap
 import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -51,6 +54,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var navController: NavController
     private lateinit var shareReceiveManager: ShareReceiveManager
     private var navHostContainer: View? = null
+    private var previousSnapshotView: ImageView? = null
+    private val backStackSnapshots = ArrayDeque<Bitmap>()
+    private var lastDestinationId: Int = 0
+    private var lastBackStackDepth: Int = 0
 
     private var swipeStartX = 0f
     private var swipeStartY = 0f
@@ -63,6 +70,7 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
         val binding = ActivityMainBinding.inflate(layoutInflater)
         navHostContainer = binding.navHostFragment
+        previousSnapshotView = binding.previousScreenSnapshot
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, windowInsets ->
             val statusBars = windowInsets.getInsets(WindowInsetsCompat.Type.statusBars())
             val navBars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars())
@@ -103,24 +111,16 @@ class MainActivity : AppCompatActivity() {
         }
         val predictiveBackCallback = object : OnBackPressedCallback(false) {
             override fun handleOnBackStarted(backEvent: BackEventCompat) {
-                val container = navHostContainer ?: return
-                container.pivotX = if (backEvent.swipeEdge == BackEventCompat.EDGE_LEFT) {
-                    container.width * 0.85f
-                } else {
-                    container.width * 0.15f
-                }
-                container.pivotY = container.height * 0.5f
+                showPreviousSnapshotUnderneath()
             }
 
             override fun handleOnBackProgressed(backEvent: BackEventCompat) {
                 val container = navHostContainer ?: return
+                val width = container.width.coerceAtLeast(1).toFloat()
                 val progress = backEvent.progress.coerceIn(0f, 1f)
-                val scale = 1f - progress * 0.08f
                 val dir = if (backEvent.swipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
-                container.scaleX = scale
-                container.scaleY = scale
-                container.translationX = dir * progress * dp(32)
-                container.alpha = 1f - progress * 0.12f
+                container.translationX = dir * progress * width * 0.85f
+                previousSnapshotView?.translationX = -dir * width * 0.2f * (1f - progress)
             }
 
             override fun handleOnBackCancelled() {
@@ -128,16 +128,20 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun handleOnBackPressed() {
-                resetNavHostTransform(animate = false)
-                if (!navController.navigateUp()) {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
-                }
+                completeSwipeBackExit()
             }
         }
         onBackPressedDispatcher.addCallback(this, predictiveBackCallback)
 
-        navController.addOnDestinationChangedListener { _, dest, _ ->
+        navController.addOnDestinationChangedListener { controller, dest, _ ->
+            val currentDepth = controller.currentBackStack.value.size
+            if (lastDestinationId != 0 && currentDepth > lastBackStackDepth) {
+                captureCurrentScreenSnapshot()
+            } else if (currentDepth < lastBackStackDepth && backStackSnapshots.isNotEmpty()) {
+                backStackSnapshots.removeLast()
+            }
+            lastDestinationId = dest.id
+            lastBackStackDepth = currentDepth
             dest.label?.let { viewModel.setToolbarTitle(it.toString()) }
             predictiveBackCallback.isEnabled = navController.previousBackStackEntry != null
             if (dest.hasRoute<SettingsRoute.Theme>()) {
@@ -156,22 +160,70 @@ class MainActivity : AppCompatActivity() {
         processIntent(intent, null)
     }
 
+    private fun captureCurrentScreenSnapshot() {
+        val container = navHostContainer ?: return
+        if (container.width <= 0 || container.height <= 0) return
+        runCatching {
+            val bmp = container.drawToBitmap()
+            backStackSnapshots.addLast(bmp)
+            while (backStackSnapshots.size > 6) {
+                backStackSnapshots.removeFirst().recycle()
+            }
+        }
+    }
+
+    private fun showPreviousSnapshotUnderneath() {
+        val snapView = previousSnapshotView ?: return
+        val bmp = backStackSnapshots.lastOrNull()
+        if (bmp != null && !bmp.isRecycled) {
+            snapView.setImageBitmap(bmp)
+            snapView.visibility = View.VISIBLE
+            snapView.translationX = 0f
+        }
+    }
+
+    private fun hidePreviousSnapshotUnderneath() {
+        previousSnapshotView?.apply {
+            animate().cancel()
+            translationX = 0f
+            visibility = View.GONE
+            setImageDrawable(null)
+        }
+    }
+
+    private fun completeSwipeBackExit() {
+        val container = navHostContainer
+        if (container == null || container.width <= 0) {
+            hidePreviousSnapshotUnderneath()
+            navController.navigateUp()
+            return
+        }
+        val targetX = if (container.translationX < 0f) -container.width.toFloat() else container.width.toFloat()
+        previousSnapshotView?.animate()?.translationX(0f)?.setDuration(130L)?.start()
+        container.animate()
+            .translationX(targetX)
+            .setDuration(130L)
+            .withEndAction {
+                container.translationX = 0f
+                navController.navigateUp()
+                container.post { hidePreviousSnapshotUnderneath() }
+            }
+            .start()
+    }
+
     private fun resetNavHostTransform(animate: Boolean) {
         val container = navHostContainer ?: return
         if (animate) {
+            previousSnapshotView?.animate()?.translationX(0f)?.setDuration(150L)?.start()
             container.animate()
                 .translationX(0f)
-                .scaleX(1f)
-                .scaleY(1f)
-                .alpha(1f)
-                .setDuration(160L)
+                .setDuration(150L)
+                .withEndAction { hidePreviousSnapshotUnderneath() }
                 .start()
         } else {
             container.animate().cancel()
             container.translationX = 0f
-            container.scaleX = 1f
-            container.scaleY = 1f
-            container.alpha = 1f
+            hidePreviousSnapshotUnderneath()
         }
     }
 
@@ -219,6 +271,7 @@ class MainActivity : AppCompatActivity() {
                                     swipeTracking = false
                                 } else if (dx > touchSlop * 1.2f && dx > dy * 1.8f) {
                                     swipeDragging = true
+                                    showPreviousSnapshotUnderneath()
                                     // Cancel child press/click state when horizontal swipe-back begins
                                     val cancelEv = MotionEvent.obtain(ev).apply {
                                         action = MotionEvent.ACTION_CANCEL
@@ -229,11 +282,10 @@ class MainActivity : AppCompatActivity() {
                             }
                             if (swipeDragging) {
                                 val width = container.width.coerceAtLeast(1).toFloat()
-                                val progress = (dx / width).coerceIn(0f, 1f)
-                                container.translationX = dx.coerceAtLeast(0f) * 0.55f
-                                container.scaleX = 1f - progress * 0.05f
-                                container.scaleY = 1f - progress * 0.05f
-                                container.alpha = 1f - progress * 0.1f
+                                val clampedDx = dx.coerceIn(0f, width)
+                                val progress = clampedDx / width
+                                container.translationX = clampedDx
+                                previousSnapshotView?.translationX = -width * 0.2f * (1f - progress)
                                 return true
                             }
                         }
@@ -246,8 +298,7 @@ class MainActivity : AppCompatActivity() {
                             swipeTracking = false
                             swipeDragging = false
                             if (shouldPop) {
-                                resetNavHostTransform(animate = false)
-                                navController.navigateUp()
+                                completeSwipeBackExit()
                             } else {
                                 resetNavHostTransform(animate = true)
                             }

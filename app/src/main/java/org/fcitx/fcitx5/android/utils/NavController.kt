@@ -14,8 +14,8 @@ fun <T : Any> NavController.navigateWithAnim(route: T) {
         anim {
             enter = R.animator.nav_default_enter_anim
             exit = R.animator.nav_default_exit_anim
-            popEnter = R.animator.nav_default_pop_enter_anim
-            popExit = R.animator.nav_default_pop_exit_anim
+            popEnter = 0
+            popExit = 0
         }
     })
 }

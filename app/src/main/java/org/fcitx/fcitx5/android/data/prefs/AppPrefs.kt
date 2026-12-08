@@ -513,7 +513,7 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             0,
             1000,
             step = 10,
-        ) { clipboardListening.getValue() }
+        ) { clipboardListening.getValue() && !clipboardHistoryUnlimited.getValue() }
         val clipboardHistoryLimitRemote = int(
             R.string.clipboard_limit_remote,
             "clipboard_limit_remote",
@@ -521,7 +521,7 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             0,
             1000,
             step = 10,
-        ) { clipboardListening.getValue() }
+        ) { clipboardListening.getValue() && !clipboardHistoryUnlimited.getValue() }
         val clipboardHistoryLimitMedia = int(
             R.string.clipboard_limit_media,
             "clipboard_limit_media",
@@ -529,7 +529,7 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             0,
             1000,
             step = 10,
-        ) { clipboardListening.getValue() }
+        ) { clipboardListening.getValue() && !clipboardHistoryUnlimited.getValue() }
         val clipboardSuggestion = switch(
             R.string.clipboard_suggestion, "clipboard_suggestion", true
         ) { clipboardListening.getValue() }

@@ -689,6 +689,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     fun handleBackspaceDirectly() {
+        if (inputView?.onSearchBackspace() == true) return
         val ic = currentInputConnection ?: return
         val editorInfo = currentInputEditorInfo
         val isTypeNull = editorInfo.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_NULL
@@ -806,7 +807,20 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             )) || (cls == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
     }
 
+    fun commitTextDirect(text: String) {
+        val ic = currentInputConnection ?: return
+        if (!isPasswordInputField()) {
+            TypingStatsManager.recordCommit(text)
+        }
+        resetComposingState()
+        ic.commitText(text, 1)
+    }
+
     fun commitText(text: String, cursor: Int = -1) {
+        if (inputView?.onSearchCommitText(text) == true) {
+            resetComposingState()
+            return
+        }
         val ic = currentInputConnection ?: return
         if (!isPasswordInputField()) {
             TypingStatsManager.recordCommit(text)

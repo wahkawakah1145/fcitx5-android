@@ -1,11 +1,9 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * SPDX-FileCopyrightText: Copyright 2021-2025 Fcitx5 for Android Contributors
+ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
  */
 package org.fcitx.fcitx5.android.ui.main
 
-import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.view.Menu
 import android.view.MenuInflater
@@ -19,11 +17,8 @@ import androidx.preference.PreferenceCategory
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
-import org.fcitx.fcitx5.android.ui.main.settings.icon.IconThemeListActivity
-import org.fcitx.fcitx5.android.utils.Const
 import org.fcitx.fcitx5.android.utils.addCategory
 import org.fcitx.fcitx5.android.utils.addPreference
-import org.fcitx.fcitx5.android.utils.item
 import org.fcitx.fcitx5.android.utils.navigateWithAnim
 
 class MainFragment : PaddingPreferenceFragment() {
@@ -32,27 +27,26 @@ class MainFragment : PaddingPreferenceFragment() {
         view: View, savedInstanceState: Bundle?
     ) {
         super.onViewCreated(view, savedInstanceState)
-        // AboutMenuProvider is tied to viewLifecycleOwner, so the about menu items
-        // are automatically shown when this Fragment is visible and removed when it's not
         requireActivity().addMenuProvider(
-            AboutMenuProvider(), viewLifecycleOwner, Lifecycle.State.STARTED
+            SearchMenuProvider(), viewLifecycleOwner, Lifecycle.State.STARTED
         )
     }
 
-    private inner class AboutMenuProvider : MenuProvider {
+    private inner class SearchMenuProvider : MenuProvider {
         override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) {
-            menu.item(R.string.faq) {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Const.faqUrl)))
-            }
-            menu.item(R.string.developer) {
-                navigateWithAnim(SettingsRoute.Developer)
-            }
-            menu.item(R.string.about) {
-                navigateWithAnim(SettingsRoute.About)
+            menu.add(0, R.id.menu_search_settings, 0, R.string.search_settings).apply {
+                setIcon(R.drawable.ic_baseline_search_24)
+                setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             }
         }
 
-        override fun onMenuItemSelected(menuItem: MenuItem): Boolean = false
+        override fun onMenuItemSelected(menuItem: MenuItem): Boolean {
+            if (menuItem.itemId == R.id.menu_search_settings) {
+                navigateWithAnim(SettingsRoute.SettingsSearch)
+                return true
+            }
+            return false
+        }
     }
 
     private fun PreferenceCategory.addDestinationPreference(
@@ -86,18 +80,10 @@ class MainFragment : PaddingPreferenceFragment() {
             }
             addCategory("Android") {
                 addDestinationPreference(
-                    R.string.app_ui_appearance,
+                    R.string.appearance_and_theme,
                     R.drawable.ic_baseline_palette_24,
-                    SettingsRoute.AppTheme
+                    SettingsRoute.AppearanceHub
                 )
-                addDestinationPreference(
-                    R.string.theme,
-                    R.drawable.ic_baseline_palette_24,
-                    SettingsRoute.Theme
-                )
-                addPreference(R.string.icon_theme, icon = R.drawable.ic_icon_theme_24) {
-                    startActivity(Intent(requireContext(), IconThemeListActivity::class.java))
-                }
                 addDestinationPreference(
                     R.string.virtual_keyboard,
                     R.drawable.ic_baseline_keyboard_24,
@@ -132,6 +118,11 @@ class MainFragment : PaddingPreferenceFragment() {
                     R.string.advanced,
                     R.drawable.ic_baseline_more_horiz_24,
                     SettingsRoute.Advanced
+                )
+                addDestinationPreference(
+                    R.string.about,
+                    R.drawable.ic_baseline_info_24,
+                    SettingsRoute.About
                 )
             }
         }

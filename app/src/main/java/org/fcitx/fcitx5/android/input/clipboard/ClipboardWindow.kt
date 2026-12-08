@@ -324,7 +324,9 @@ class ClipboardWindow(
             setSelectedCategory(currentCategory)
             setOnCategorySelectedListener(::submitCategory)
             searchButton.setOnClickListener {
-                showClipboardSearchDialog()
+                service.inputView?.openInputSearch(
+                    org.fcitx.fcitx5.android.input.search.InputSearchOverlay.Mode.CLIPBOARD
+                )
             }
             ItemTouchHelper(object : ItemTouchHelper.Callback() {
                 override fun getMovementFlags(
