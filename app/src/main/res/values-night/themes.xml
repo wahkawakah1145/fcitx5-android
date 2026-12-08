@@ -13,7 +13,7 @@
         <item name="android:textColorHint">?attr/colorOnSurfaceVariant</item>
         <item name="android:textColorPrimaryInverse">?attr/colorOnPrimary</item>
         <item name="android:colorForeground">?attr/colorOnSurface</item>
-        <item name="android:colorForegroundInverse">?attr/colorInverseOnSurface</item>
+        <item name="android:colorForegroundInverse">?attr/colorOnSurfaceInverse</item>
         <item name="android:colorBackground">?attr/colorSurface</item>
         <item name="android:colorPrimary">?attr/colorPrimary</item>
         <item name="android:colorAccent">?attr/colorPrimary</item>
