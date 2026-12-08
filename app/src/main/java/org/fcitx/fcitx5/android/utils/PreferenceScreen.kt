@@ -13,7 +13,7 @@ import androidx.preference.PreferenceGroup
 import androidx.preference.PreferenceScreen
 import androidx.preference.PreferenceViewHolder
 import splitties.resources.drawable
-import splitties.resources.styledColor
+import com.google.android.material.color.MaterialColors
 
 fun PreferenceScreen.addCategory(title: String, block: PreferenceCategory.() -> Unit) {
     val category = PreferenceCategory(context).apply {
@@ -40,7 +40,7 @@ fun Preference.setup(
         isIconSpaceReserved = false
     } else {
         setIcon(context.drawable(icon)?.apply {
-            setTint(context.styledColor(android.R.attr.colorControlNormal))
+            setTint(MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFF666666.toInt()))
         })
     }
     onClick?.also {

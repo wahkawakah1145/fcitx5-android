@@ -82,7 +82,7 @@ val Project.signKey: File?
             buildDir.mkdirs()
             val file = File.createTempFile("sign-", ".ks", buildDir)
             try {
-                file.writeBytes(Base64.decode(it))
+                file.writeBytes(Base64.decode(it.replace(Regex("\\s+"), "")))
                 file.deleteOnExit()
                 signKeyTempFile = file
                 return file

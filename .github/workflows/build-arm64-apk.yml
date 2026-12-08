@@ -78,6 +78,18 @@ jobs:
           chmod +x ./prepare_personal_build.sh
           ./prepare_personal_build.sh
 
+      - name: 配置签名密钥
+        shell: bash
+        run: |
+          if [ -n "$SIGN_KEY_BASE64" ] && [ -n "$SIGN_KEY_ALIAS" ] && [ -n "$SIGN_KEY_PWD" ]; then
+            KEY_PATH="$RUNNER_TEMP/fcitx5-release.jks"
+            printf '%s' "$SIGN_KEY_BASE64" | tr -d '\r\n ' | base64 -d > "$KEY_PATH"
+            echo "SIGN_KEY_FILE=$KEY_PATH" >> "$GITHUB_ENV"
+            echo "已成功加载签名密钥 ($KEY_PATH, 大小: $(wc -c < "$KEY_PATH") bytes)"
+          else
+            echo "::warning::未检测到完整的 SIGNING_KEY / KEY_ALIAS / KEY_PASSWORD Secrets，产物将为未签名 APK！"
+          fi
+
       - name: 配置 Gradle
         uses: gradle/actions/setup-gradle@v4
 
@@ -142,6 +154,18 @@ jobs:
         run: |
           chmod +x ./prepare_personal_build.sh
           ./prepare_personal_build.sh
+
+      - name: 配置签名密钥
+        shell: bash
+        run: |
+          if [ -n "$SIGN_KEY_BASE64" ] && [ -n "$SIGN_KEY_ALIAS" ] && [ -n "$SIGN_KEY_PWD" ]; then
+            KEY_PATH="$RUNNER_TEMP/fcitx5-release.jks"
+            printf '%s' "$SIGN_KEY_BASE64" | tr -d '\r\n ' | base64 -d > "$KEY_PATH"
+            echo "SIGN_KEY_FILE=$KEY_PATH" >> "$GITHUB_ENV"
+            echo "已成功加载签名密钥 ($KEY_PATH, 大小: $(wc -c < "$KEY_PATH") bytes)"
+          else
+            echo "::warning::未检测到完整的 SIGNING_KEY / KEY_ALIAS / KEY_PASSWORD Secrets，产物将为未签名 APK！"
+          fi
 
       - name: 配置 Gradle
         uses: gradle/actions/setup-gradle@v4
