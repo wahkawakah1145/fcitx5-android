@@ -252,18 +252,24 @@ class ClipboardWindow(
         }
     }
 
-    private fun entriesPager(category: ClipboardCategory) = Pager(
+    private var activeSearchQuery: String = ""
+
+    private fun entriesPager(category: ClipboardCategory, query: String = activeSearchQuery) = Pager(
         PagingConfig(
             pageSize = 16,
             enablePlaceholders = false
         )
     ) {
-        when (category) {
-            ClipboardCategory.All -> ClipboardManager.allEntries()
-            ClipboardCategory.Favorites -> ClipboardManager.favoriteEntries()
-            ClipboardCategory.Local -> ClipboardManager.localTextEntries()
-            ClipboardCategory.Media -> ClipboardManager.mediaEntries()
-            ClipboardCategory.Remote -> ClipboardManager.remoteEntries()
+        if (query.isNotBlank()) {
+            ClipboardManager.searchEntries(query.trim())
+        } else {
+            when (category) {
+                ClipboardCategory.All -> ClipboardManager.allEntries()
+                ClipboardCategory.Favorites -> ClipboardManager.favoriteEntries()
+                ClipboardCategory.Local -> ClipboardManager.localTextEntries()
+                ClipboardCategory.Media -> ClipboardManager.mediaEntries()
+                ClipboardCategory.Remote -> ClipboardManager.remoteEntries()
+            }
         }
     }
 
@@ -273,10 +279,39 @@ class ClipboardWindow(
         ui.setSelectedCategory(category)
         adapterSubmitJob?.cancel()
         adapterSubmitJob = service.lifecycleScope.launch {
-            entriesPager(category).flow.collect {
+            entriesPager(category, activeSearchQuery).flow.collect {
                 adapter.submitData(it)
             }
         }
+    }
+
+    private fun showClipboardSearchDialog() {
+        val editText = android.widget.EditText(context).apply {
+            setText(activeSearchQuery)
+            setHint(R.string.clipboard_search_hint)
+            isSingleLine = true
+            setSelection(text?.length ?: 0)
+        }
+        val container = android.widget.FrameLayout(context).apply {
+            val padH = context.dp(20)
+            val padV = context.dp(8)
+            setPadding(padH, padV, padH, 0)
+            addView(editText)
+        }
+        val dialog = android.app.AlertDialog.Builder(context)
+            .setTitle(R.string.clipboard_search)
+            .setView(container)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                activeSearchQuery = editText.text?.toString()?.trim().orEmpty()
+                submitCategory(currentCategory)
+            }
+            .setNeutralButton(R.string.clipboard_search_clear) { _, _ ->
+                activeSearchQuery = ""
+                submitCategory(currentCategory)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        service.showDialog(dialog)
     }
 
     private val ui by lazy {
@@ -288,6 +323,9 @@ class ClipboardWindow(
             }
             setSelectedCategory(currentCategory)
             setOnCategorySelectedListener(::submitCategory)
+            searchButton.setOnClickListener {
+                showClipboardSearchDialog()
+            }
             ItemTouchHelper(object : ItemTouchHelper.Callback() {
                 override fun getMovementFlags(
                     recyclerView: RecyclerView,

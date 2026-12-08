@@ -45,10 +45,44 @@ env:
   SIGN_KEY_PWD: ${{ secrets.KEY_PASSWORD }}
 
 jobs:
+  prepare_version:
+    name: 计算递增版本号 (1.3.440+)
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - name: 拉取标签历史
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 计算下一个 1.3.x 版本号
+        id: ver
+        shell: bash
+        run: |
+          # 查找已有最高 v1.3.<N> 标签；若尚无则从 1.3.440 开始累加
+          MAX_PATCH=439
+          while read -r t; do
+            num="${t#v1.3.}"
+            if [[ "$num" =~ ^[0-9]+$ ]] && [ "$num" -gt "$MAX_PATCH" ]; then
+              MAX_PATCH="$num"
+            fi
+          done < <(git tag --list 'v1.3.*')
+          NEXT_PATCH=$((MAX_PATCH + 1))
+          VERSION="1.3.${NEXT_PATCH}"
+          TAG="v${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "本次构建版本号：${VERSION}（Tag: ${TAG}）"
+
   build_app:
     name: 编译主安装包 (arm64-v8a)
+    needs: prepare_version
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_app }}
     runs-on: ubuntu-24.04
+    env:
+      BUILD_VERSION_NAME: ${{ needs.prepare_version.outputs.version }}
     steps:
       - name: 拉取源码
         uses: actions/checkout@v4
@@ -124,8 +158,11 @@ jobs:
 
   build_plugins:
     name: 编译插件 (arm64-v8a)
+    needs: prepare_version
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_plugins }}
     runs-on: ubuntu-24.04
+    env:
+      BUILD_VERSION_NAME: ${{ needs.prepare_version.outputs.version }}
     steps:
       - name: 拉取源码
         uses: actions/checkout@v4
@@ -211,6 +248,7 @@ jobs:
   publish_release:
     name: 发布到 GitHub Release
     needs:
+      - prepare_version
       - build_app
       - build_plugins
     if: ${{ always() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && (needs.build_app.result == 'success' || needs.build_plugins.result == 'success') && (github.event_name != 'workflow_dispatch' || inputs.publish_release) }}
@@ -233,21 +271,16 @@ jobs:
           find release-artifacts -type f -name "*.apk" -exec cp {} final-release/ \;
           ls -lh final-release/
 
-      - name: 生成中文版本标签与更新日志
-        id: meta
+      - name: 生成中文更新日志
         shell: bash
         run: |
-          TZ_TIME=$(TZ=Asia/Shanghai date +'%Y%m%d-%H%M%S')
           TZ_READABLE=$(TZ=Asia/Shanghai date +'%Y-%m-%d %H:%M:%S (UTC+8)')
           SHORT_SHA=$(git rev-parse --short HEAD)
-          TAG_NAME="arm64-${TZ_TIME}-${SHORT_SHA}"
-          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
-
-          PREV_TAG=$(git tag --list 'arm64-*' --sort=-creatordate | head -n 1 || true)
+          PREV_TAG=$(git tag --list 'v1.3.*' --sort=-v:refname | head -n 1 || true)
           {
-            echo "## 更新日志"
+            echo "## 更新日志（${{ needs.prepare_version.outputs.tag }}）"
             echo ""
-            echo "- 架构：\`arm64-v8a\`（${{ inputs.build_type || 'release' }}）"
+            echo "- 版本号：\`${{ needs.prepare_version.outputs.version }}\`（arm64-v8a / ${{ inputs.build_type || 'release' }}）"
             echo "- 提交：\`${SHORT_SHA}\`"
             echo "- 构建时间：${TZ_READABLE}"
             echo ""
@@ -266,9 +299,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: "arm64-v8a 自动构建 (${{ steps.meta.outputs.tag }})"
+          tag_name: ${{ needs.prepare_version.outputs.tag }}
+          name: "${{ needs.prepare_version.outputs.tag }} (arm64-v8a)"
           body_path: release_notes.md
-          prerelease: true
+          prerelease: false
           files: |
             final-release/*.apk

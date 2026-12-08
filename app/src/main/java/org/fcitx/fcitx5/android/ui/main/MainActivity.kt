@@ -14,8 +14,13 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import kotlin.math.abs
+import android.widget.HorizontalScrollView
+import android.widget.SeekBar
+import androidx.activity.BackEventCompat
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.viewpager2.widget.ViewPager2
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.graphics.drawable.DrawerArrowDrawable
@@ -96,8 +101,45 @@ class MainActivity : AppCompatActivity() {
         viewModel.toolbarShadow.observe(this) {
             binding.toolbar.elevation = dp(if (it) 4f else 0f)
         }
+        val predictiveBackCallback = object : OnBackPressedCallback(false) {
+            override fun handleOnBackStarted(backEvent: BackEventCompat) {
+                val container = navHostContainer ?: return
+                container.pivotX = if (backEvent.swipeEdge == BackEventCompat.EDGE_LEFT) {
+                    container.width * 0.85f
+                } else {
+                    container.width * 0.15f
+                }
+                container.pivotY = container.height * 0.5f
+            }
+
+            override fun handleOnBackProgressed(backEvent: BackEventCompat) {
+                val container = navHostContainer ?: return
+                val progress = backEvent.progress.coerceIn(0f, 1f)
+                val scale = 1f - progress * 0.08f
+                val dir = if (backEvent.swipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                container.scaleX = scale
+                container.scaleY = scale
+                container.translationX = dir * progress * dp(32)
+                container.alpha = 1f - progress * 0.12f
+            }
+
+            override fun handleOnBackCancelled() {
+                resetNavHostTransform(animate = true)
+            }
+
+            override fun handleOnBackPressed() {
+                resetNavHostTransform(animate = false)
+                if (!navController.navigateUp()) {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        }
+        onBackPressedDispatcher.addCallback(this, predictiveBackCallback)
+
         navController.addOnDestinationChangedListener { _, dest, _ ->
             dest.label?.let { viewModel.setToolbarTitle(it.toString()) }
+            predictiveBackCallback.isEnabled = navController.previousBackStackEntry != null
             if (dest.hasRoute<SettingsRoute.Theme>()) {
                 viewModel.disableToolbarShadow()
             } else {
@@ -114,30 +156,84 @@ class MainActivity : AppCompatActivity() {
         processIntent(intent, null)
     }
 
+    private fun resetNavHostTransform(animate: Boolean) {
+        val container = navHostContainer ?: return
+        if (animate) {
+            container.animate()
+                .translationX(0f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .alpha(1f)
+                .setDuration(160L)
+                .start()
+        } else {
+            container.animate().cancel()
+            container.translationX = 0f
+            container.scaleX = 1f
+            container.scaleY = 1f
+            container.alpha = 1f
+        }
+    }
+
+    private fun hasHorizontalScrollableUnderTouch(view: View?, rawX: Float, rawY: Float): Boolean {
+        if (view == null || view.visibility != View.VISIBLE) return false
+        val loc = IntArray(2)
+        view.getLocationOnScreen(loc)
+        val inBounds = rawX >= loc[0] && rawX <= loc[0] + view.width &&
+            rawY >= loc[1] && rawY <= loc[1] + view.height
+        if (!inBounds) return false
+        if (view is SeekBar || view is HorizontalScrollView || view is ViewPager2 || view.canScrollHorizontally(-1)) {
+            return true
+        }
+        if (view is ViewGroup) {
+            for (i in view.childCount - 1 downTo 0) {
+                if (hasHorizontalScrollableUnderTouch(view.getChildAt(i), rawX, rawY)) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (AppUiThemeHelper.swipeBackEnabled && ::navController.isInitialized) {
-            val canGoBack = navController.previousBackStackEntry != null ||
-                onBackPressedDispatcher.hasEnabledCallbacks()
+            val canGoBack = navController.previousBackStackEntry != null
             if (canGoBack) {
-                val edgeSlop = dp(28).toFloat()
                 val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
                 val container = navHostContainer
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         swipeStartX = ev.rawX
                         swipeStartY = ev.rawY
-                        swipeTracking = swipeStartX <= edgeSlop
+                        swipeTracking = container != null &&
+                            !hasHorizontalScrollableUnderTouch(container, ev.rawX, ev.rawY)
                         swipeDragging = false
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        if (swipeTracking) {
+                        if (swipeTracking && container != null) {
                             val dx = ev.rawX - swipeStartX
                             val dy = abs(ev.rawY - swipeStartY)
-                            if (!swipeDragging && dx > touchSlop && dx > dy * 1.5f) {
-                                swipeDragging = true
+                            if (!swipeDragging) {
+                                if (dy > touchSlop && dy > abs(dx)) {
+                                    // Vertical scroll takes precedence
+                                    swipeTracking = false
+                                } else if (dx > touchSlop * 1.2f && dx > dy * 1.8f) {
+                                    swipeDragging = true
+                                    // Cancel child press/click state when horizontal swipe-back begins
+                                    val cancelEv = MotionEvent.obtain(ev).apply {
+                                        action = MotionEvent.ACTION_CANCEL
+                                    }
+                                    super.dispatchTouchEvent(cancelEv)
+                                    cancelEv.recycle()
+                                }
                             }
-                            if (swipeDragging && container != null) {
-                                container.translationX = dx.coerceAtLeast(0f) * 0.45f
+                            if (swipeDragging) {
+                                val width = container.width.coerceAtLeast(1).toFloat()
+                                val progress = (dx / width).coerceIn(0f, 1f)
+                                container.translationX = dx.coerceAtLeast(0f) * 0.55f
+                                container.scaleX = 1f - progress * 0.05f
+                                container.scaleY = 1f - progress * 0.05f
+                                container.alpha = 1f - progress * 0.1f
                                 return true
                             }
                         }
@@ -145,13 +241,15 @@ class MainActivity : AppCompatActivity() {
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         if (swipeDragging && container != null) {
                             val dx = ev.rawX - swipeStartX
-                            val triggerDistance = (container.width * 0.25f).coerceAtLeast(dp(72).toFloat())
-                            container.animate().translationX(0f).setDuration(150L).start()
+                            val triggerDistance = (container.width * 0.22f).coerceAtLeast(dp(72).toFloat())
                             val shouldPop = ev.actionMasked == MotionEvent.ACTION_UP && dx >= triggerDistance
                             swipeTracking = false
                             swipeDragging = false
                             if (shouldPop) {
-                                onBackPressedDispatcher.onBackPressed()
+                                resetNavHostTransform(animate = false)
+                                navController.navigateUp()
+                            } else {
+                                resetNavHostTransform(animate = true)
                             }
                             return true
                         }

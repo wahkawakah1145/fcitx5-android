@@ -35,8 +35,12 @@ import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateM
 import org.fcitx.fcitx5.android.input.dependency.UniqueViewComponent
 import org.fcitx.fcitx5.android.input.dependency.context
 import org.fcitx.fcitx5.android.input.dependency.fcitx
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import org.fcitx.fcitx5.android.input.dependency.inputMethodService
 import org.fcitx.fcitx5.android.input.dependency.inputView
 import org.fcitx.fcitx5.android.input.dependency.theme
+import org.fcitx.fcitx5.android.input.picker.EmojiSymbolSearchDict
 import org.mechdancer.dependency.manager.must
 import splitties.dimensions.dp
 import kotlin.math.max
@@ -47,6 +51,7 @@ class HorizontalCandidateComponent :
     private val context by manager.context()
     private val fcitx by manager.fcitx()
     private val theme by manager.theme()
+    private val service by manager.inputMethodService()
     private val inputView by manager.inputView()
     private val bar: KawaiiBarComponent by manager.must()
 
@@ -81,8 +86,19 @@ class HorizontalCandidateComponent :
     private var lastRenderedCandidatesSnapshot: List<CandidateWord> = emptyList()
     private var lastRenderedActiveIndex = Int.MIN_VALUE
     private var pendingLegacyCandidateUpdate: Runnable? = null
+    private var lastPreeditRaw: String = ""
+    // Maps merged candidate index -> injected symbol/emoji text (e.g. "beta" -> "β")
+    private val injectedSymbolByIndex = HashMap<Int, String>()
+    private val fcitxIndexByMergedIndex = HashMap<Int, Int>()
+
+    override fun onInputPanelUpdate(data: FcitxEvent.InputPanelEvent.Data) {
+        lastPreeditRaw = data.preedit.strings.joinToString("")
+    }
 
     override fun onStartInput(info: EditorInfo, capFlags: CapabilityFlags) {
+        lastPreeditRaw = ""
+        injectedSymbolByIndex.clear()
+        fcitxIndexByMergedIndex.clear()
         // New input session should not inherit paged-candidate flow state from previous one.
         pagedCandidateFlowActive = false
         lastPagedEventUptimeMs = 0L
@@ -173,11 +189,22 @@ class HorizontalCandidateComponent :
                 }
                 holder.itemView.setOnClickListener {
                     val idx = holder.idx
-                    val total = adapter.total
-                    if (idx < 0 || (total >= 0 && idx >= total)) {
+                    val injected = injectedSymbolByIndex[idx]
+                    if (injected != null) {
+                        fcitx.launchOnReady {
+                            it.reset()
+                            service.lifecycleScope.launch {
+                                service.commitText(injected)
+                            }
+                        }
                         return@setOnClickListener
                     }
-                    fcitx.launchOnReady { it.select(idx) }
+                    val realIdx = fcitxIndexByMergedIndex[idx] ?: idx
+                    val total = adapter.total
+                    if (realIdx < 0 || (total >= 0 && realIdx >= total)) {
+                        return@setOnClickListener
+                    }
+                    fcitx.launchOnReady { it.select(realIdx) }
                 }
                 holder.itemView.setOnLongClickListener {
                     inputView.showCandidateActionMenu(holder.idx, holder.candidate.text, holder.ui.root)
@@ -336,11 +363,52 @@ class HorizontalCandidateComponent :
         updateCandidates(candidates, -1, effectiveActiveIndex)
     }
 
-    private fun updateCandidates(
+    private fun mergeInlineSymbolCandidates(
         candidates: Array<CandidateWord>,
+        activeIndex: Int
+    ): Pair<Array<CandidateWord>, Int> {
+        injectedSymbolByIndex.clear()
+        fcitxIndexByMergedIndex.clear()
+        val matched = EmojiSymbolSearchDict.matchInlineCandidates(lastPreeditRaw, limit = 4)
+        if (matched.isEmpty() || candidates.isEmpty()) {
+            candidates.indices.forEach { fcitxIndexByMergedIndex[it] = it }
+            return candidates to activeIndex
+        }
+        val existingTexts = candidates.mapTo(HashSet()) { it.text }
+        val toInject = matched.filter { it !in existingTexts }
+        if (toInject.isEmpty()) {
+            candidates.indices.forEach { fcitxIndexByMergedIndex[it] = it }
+            return candidates to activeIndex
+        }
+        // Place matched symbol/emoji right after the 1st candidate so typing "beta"
+        // immediately surfaces "β" in the visible candidate bar.
+        val insertAt = minOf(1, candidates.size)
+        val merged = ArrayList<CandidateWord>(candidates.size + toInject.size)
+        var newActiveIndex = activeIndex
+        for (i in 0 until insertAt) {
+            fcitxIndexByMergedIndex[merged.size] = i
+            merged.add(candidates[i])
+        }
+        toInject.forEach { sym ->
+            injectedSymbolByIndex[merged.size] = sym
+            merged.add(CandidateWord("", sym, "", false))
+        }
+        for (i in insertAt until candidates.size) {
+            if (activeIndex == i) {
+                newActiveIndex = merged.size
+            }
+            fcitxIndexByMergedIndex[merged.size] = i
+            merged.add(candidates[i])
+        }
+        return merged.toTypedArray() to newActiveIndex
+    }
+
+    private fun updateCandidates(
+        rawCandidates: Array<CandidateWord>,
         total: Int,
-        activeIndex: Int,
+        rawActiveIndex: Int,
     ) {
+        val (candidates, activeIndex) = mergeInlineSymbolCandidates(rawCandidates, rawActiveIndex)
         val maxSpanCount = maxSpanCountPref.getValue()
         when (fillStyle) {
             NeverFillWidth -> {

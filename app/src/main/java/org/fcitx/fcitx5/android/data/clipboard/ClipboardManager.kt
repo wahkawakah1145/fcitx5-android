@@ -78,6 +78,7 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
         }
     }
 
+    private val unlimitedLimitPref = AppPrefs.getInstance().clipboard.clipboardHistoryUnlimited
     private val localLimitPref = AppPrefs.getInstance().clipboard.clipboardHistoryLimitLocal
     private val remoteLimitPref = AppPrefs.getInstance().clipboard.clipboardHistoryLimitRemote
     private val mediaLimitPref = AppPrefs.getInstance().clipboard.clipboardHistoryLimitMedia
@@ -241,6 +242,8 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
     }
 
     fun allEntries() = clbDao.allEntries()
+
+    fun searchEntries(query: String) = clbDao.searchEntries(query)
 
     fun favoriteEntries() = clbDao.favoriteEntries()
 
@@ -508,6 +511,7 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
     }
 
     private suspend fun removeOutdated() {
+        if (unlimitedLimitPref.getValue()) return
         var deletedAny = false
         deletedAny = trimOutdatedEntries(
             clbDao.getAllUnpinnedTextEntriesBySource(ClipboardEntry.SOURCE_LOCAL),

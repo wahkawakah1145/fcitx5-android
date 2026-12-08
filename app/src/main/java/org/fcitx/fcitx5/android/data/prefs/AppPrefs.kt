@@ -500,6 +500,12 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         }
 
         val clipboardListening = switch(R.string.clipboard_listening, "clipboard_enable", true)
+        val clipboardHistoryUnlimited = switch(
+            R.string.clipboard_limit_unlimited,
+            "clipboard_limit_unlimited",
+            false,
+            R.string.clipboard_limit_unlimited_summary
+        ) { clipboardListening.getValue() }
         val clipboardHistoryLimitLocal = int(
             R.string.clipboard_limit_local,
             "clipboard_limit_local",

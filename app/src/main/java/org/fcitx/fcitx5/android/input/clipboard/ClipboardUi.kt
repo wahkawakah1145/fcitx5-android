@@ -95,11 +95,16 @@ class ClipboardUi(override val ctx: Context, private val theme: Theme) : Ui {
         }, defaultLParams(matchParent, matchParent))
     }
 
+    val searchButton = ToolButton(ctx, R.drawable.ic_baseline_search_24, theme).apply {
+        contentDescription = ctx.getString(R.string.clipboard_search)
+    }
+
     val deleteAllButton = ToolButton(ctx, R.drawable.ic_baseline_delete_sweep_24, theme).apply {
         contentDescription = ctx.getString(R.string.delete_all)
     }
 
     val extension = horizontalLayout {
+        add(searchButton, lParams(dp(40), dp(40)))
         add(deleteAllButton, lParams(dp(40), dp(40)))
     }
 

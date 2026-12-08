@@ -11,7 +11,21 @@ import androidx.viewpager2.widget.ViewPager2
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.data.theme.IconThemeManager
 import org.fcitx.fcitx5.android.input.broadcast.ReturnKeyDrawableComponent
+import android.view.View
+import android.widget.EditText
+import android.widget.GridLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.core.widget.doAfterTextChanged
+import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.input.bar.ui.ToolButton
+import org.fcitx.fcitx5.android.input.dependency.inputMethodService
 import org.fcitx.fcitx5.android.input.dependency.theme
+import splitties.dimensions.dp
+import splitties.views.dsl.core.add
+import splitties.views.dsl.core.horizontalLayout
+import splitties.views.dsl.core.lParams
 import org.fcitx.fcitx5.android.input.font.FontProviders
 import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction
@@ -43,6 +57,7 @@ class PickerWindow(
     }
 
     private val theme by manager.theme()
+    private val service by manager.inputMethodService()
     private val windowManager: InputWindowManager by manager.must()
     private val commonKeyActionListener: CommonKeyActionListener by manager.must()
     private val popup: PopupComponent by manager.must()
@@ -159,7 +174,94 @@ class PickerWindow(
         }
     }
 
-    override fun onCreateBarExtension() = pickerLayout.tabsUi.root
+    private val searchBarExtension: View by lazy {
+        val searchBtn = ToolButton(context, R.drawable.ic_baseline_search_24, theme).apply {
+            contentDescription = context.getString(R.string.picker_search_hint)
+            setOnClickListener { showPickerSearchDialog() }
+        }
+        context.horizontalLayout {
+            add(pickerLayout.tabsUi.root, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+            add(searchBtn, lParams(dp(40), dp(40)))
+        }
+    }
+
+    private fun showPickerSearchDialog() {
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = context.dp(16)
+            setPadding(pad, context.dp(12), pad, context.dp(8))
+        }
+        val queryInput = EditText(context).apply {
+            setHint(R.string.picker_search_hint)
+            isSingleLine = true
+        }
+        val resultScroll = ScrollView(context)
+        val grid = GridLayout(context).apply {
+            columnCount = 6
+        }
+        resultScroll.addView(grid)
+        root.addView(queryInput)
+        root.addView(
+            resultScroll,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, context.dp(240)).apply {
+                topMargin = context.dp(8)
+            }
+        )
+
+        var dialogRef: android.app.AlertDialog? = null
+
+        fun renderResults(q: String) {
+            grid.removeAllViews()
+            val matches = if (q.isBlank()) {
+                EmojiSymbolSearchDict.entries.take(8).flatMap { it.symbols }.distinct().take(36)
+            } else {
+                EmojiSymbolSearchDict.search(q, limit = 48)
+            }
+            if (matches.isEmpty()) {
+                grid.addView(TextView(context).apply {
+                    setText(R.string.picker_search_empty)
+                    textSize = 13f
+                    setPadding(context.dp(8), context.dp(12), context.dp(8), context.dp(12))
+                })
+                return
+            }
+            matches.forEach { sym ->
+                val item = TextView(context).apply {
+                    text = sym
+                    textSize = 22f
+                    gravity = android.view.Gravity.CENTER
+                    val p = context.dp(8)
+                    setPadding(p, p, p, p)
+                    setOnClickListener {
+                        keyActionListener.onKeyAction(
+                            KeyAction.CommitAction(sym),
+                            KeyActionListener.Source.Keyboard
+                        )
+                        dialogRef?.dismiss()
+                    }
+                }
+                val lp = GridLayout.LayoutParams().apply {
+                    width = 0
+                    columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                }
+                grid.addView(item, lp)
+            }
+        }
+
+        queryInput.doAfterTextChanged { editable ->
+            renderResults(editable?.toString().orEmpty())
+        }
+        renderResults("")
+
+        dialogRef = android.app.AlertDialog.Builder(context)
+            .setTitle(R.string.picker_search_title)
+            .setView(root)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        service.showDialog(dialogRef)
+    }
+
+    override fun onCreateBarExtension(): View = searchBarExtension
 
     override fun onAttached() {
         IconThemeManager.addOnChangedListener(iconThemeListener)
