@@ -13,6 +13,7 @@ import android.view.View
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.TextView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,8 +22,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.clipboard.ClipboardManager
+import org.fcitx.fcitx5.android.data.clipboard.db.ClipboardEntry
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.picker.EmojiSymbolSearchDict
+import org.fcitx.fcitx5.android.utils.AppUtil
 import splitties.dimensions.dp
 
 /**
@@ -37,6 +40,7 @@ class InputSearchOverlay(
     private val theme: Theme,
     private val scope: CoroutineScope,
     private val onCommitResult: (text: String, isClipboard: Boolean) -> Unit,
+    private val onTokenizeClipboard: (text: String) -> Unit,
     private val onDismissed: () -> Unit
 ) {
     enum class Mode {
@@ -214,7 +218,7 @@ class InputSearchOverlay(
                     val items = withContext(Dispatchers.IO) {
                         ClipboardManager.searchEntriesList(currentQuery, limit = 25)
                     }
-                    renderClipboardResults(items.map { it.text })
+                    renderClipboardResults(items)
                 }
             }
         }
@@ -253,16 +257,17 @@ class InputSearchOverlay(
         }
     }
 
-    private fun renderClipboardResults(items: List<String>) {
+    private fun renderClipboardResults(items: List<ClipboardEntry>) {
         resultsRow.removeAllViews()
         if (items.isEmpty()) {
             resultsRow.addView(createEmptyLabel(R.string.clipboard_search_empty))
             return
         }
-        items.forEach { text ->
-            val preview = text.replace('\n', ' ').trim()
+        items.forEach { entry ->
+            val preview = entry.text.replace('\n', ' ').trim()
+            val prefix = if (entry.pinned) "📌 " else ""
             val chip = TextView(ctx).apply {
-                this.text = if (preview.length > 26) preview.take(26) + "…" else preview
+                this.text = prefix + if (preview.length > 24) preview.take(24) + "…" else preview
                 textSize = 13f
                 setTextColor(theme.keyTextColor)
                 gravity = Gravity.CENTER_VERTICAL
@@ -274,7 +279,11 @@ class InputSearchOverlay(
                 }
                 setOnClickListener {
                     hide()
-                    onCommitResult(text, true)
+                    onCommitResult(entry.text, true)
+                }
+                setOnLongClickListener { anchor ->
+                    showClipboardEntryMenu(anchor, entry)
+                    true
                 }
             }
             resultsRow.addView(
@@ -285,6 +294,46 @@ class InputSearchOverlay(
                 ).apply { marginEnd = ctx.dp(6) }
             )
         }
+    }
+
+    private fun showClipboardEntryMenu(anchor: View, entry: ClipboardEntry) {
+        val popup = PopupMenu(ctx, anchor)
+        val pinTitle = if (entry.pinned) R.string.unpin else R.string.pin
+        popup.menu.add(0, 1, 0, pinTitle)
+        popup.menu.add(0, 2, 1, R.string.clipboard_tokenize)
+        popup.menu.add(0, 3, 2, R.string.edit)
+        popup.menu.add(0, 4, 3, R.string.delete)
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> {
+                    scope.launch {
+                        if (entry.pinned) ClipboardManager.unpin(entry.id)
+                        else ClipboardManager.pin(entry.id)
+                        updateQueryAndSearch()
+                    }
+                    true
+                }
+                2 -> {
+                    hide()
+                    onTokenizeClipboard(entry.text)
+                    true
+                }
+                3 -> {
+                    hide()
+                    AppUtil.launchClipboardEdit(ctx, entry.id)
+                    true
+                }
+                4 -> {
+                    scope.launch {
+                        ClipboardManager.delete(entry.id)
+                        updateQueryAndSearch()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        popup.show()
     }
 
     private fun createEmptyLabel(resId: Int) = TextView(ctx).apply {

@@ -36,7 +36,7 @@ class AndroidAppConventionPlugin : AndroidBaseConventionPlugin() {
         target.extensions.configure<ApplicationExtension> {
             defaultConfig {
                 targetSdk = Versions.targetSdk
-                versionCode = Versions.calculateVersionCode()
+                versionCode = target.buildVersionCode
                 versionName = target.buildVersionName
             }
             buildTypes {

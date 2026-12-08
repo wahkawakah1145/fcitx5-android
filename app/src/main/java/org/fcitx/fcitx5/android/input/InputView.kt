@@ -1480,6 +1480,11 @@ class InputView(
                     service.commitTextDirect(text)
                 }
             },
+            onTokenizeClipboard = { text ->
+                windowManager.attachWindow(
+                    org.fcitx.fcitx5.android.input.clipboard.TokenizedClipboardWindow(text)
+                )
+            },
             onDismissed = {
                 requestLayout()
             }

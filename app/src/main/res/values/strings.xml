@@ -517,6 +517,10 @@
     <string name="clipboard_search">Search clipboard</string>
     <string name="clipboard_search_hint">Enter keyword to filter clipboard…</string>
     <string name="clipboard_search_clear">Clear filter</string>
+    <string name="clipboard_toggle_columns">Toggle 1/2 columns</string>
+    <string name="clipboard_tokenize">Tokenize</string>
+    <string name="pin">Pin</string>
+    <string name="unpin">Unpin</string>
     <string name="picker_search_title">Search emoji &amp; symbols</string>
     <string name="picker_search_hint">Keyword e.g. beta, heart, fire, 箭头…</string>
     <string name="picker_search_empty">No matching emoji or symbol found</string>

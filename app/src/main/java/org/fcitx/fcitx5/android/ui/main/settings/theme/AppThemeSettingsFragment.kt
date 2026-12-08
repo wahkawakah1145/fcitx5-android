@@ -34,7 +34,7 @@ class AppThemeSettingsFragment : PaddingPreferenceFragment() {
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         val ctx = requireContext()
         preferenceScreen = preferenceManager.createPreferenceScreen(ctx).apply {
-            addCategory(R.string.app_ui_appearance) {
+            addCategory(R.string.menu_appearance) {
                 nightModePref = Preference(ctx).apply {
                     isSingleLineTitle = false
                     isIconSpaceReserved = false
@@ -97,23 +97,17 @@ class AppThemeSettingsFragment : PaddingPreferenceFragment() {
                 addPreference(customColorPref)
             }
 
-            addCategory(R.string.ui_modern_interactions) {
-                addPreference(SwitchPreferenceCompat(ctx).apply {
-                    isSingleLineTitle = false
-                    isIconSpaceReserved = false
-                    setTitle(R.string.ui_edge_swipe_back)
-                    setSummary(R.string.ui_edge_swipe_back_summary)
-                    isChecked = AppUiThemeHelper.swipeBackEnabled
-                    setOnPreferenceChangeListener { _, newValue ->
-                        AppUiThemeHelper.swipeBackEnabled = newValue as Boolean
-                        true
-                    }
-                })
-                addPreference(
-                    R.string.ui_predictive_back_title,
-                    R.string.ui_predictive_back_summary
-                )
-            }
+            addPreference(SwitchPreferenceCompat(ctx).apply {
+                isSingleLineTitle = false
+                isIconSpaceReserved = false
+                setTitle(R.string.ui_edge_swipe_back)
+                setSummary(R.string.ui_edge_swipe_back_summary)
+                isChecked = AppUiThemeHelper.swipeBackEnabled
+                setOnPreferenceChangeListener { _, newValue ->
+                    AppUiThemeHelper.swipeBackEnabled = newValue as Boolean
+                    true
+                }
+            })
         }
         refreshSummaries()
     }

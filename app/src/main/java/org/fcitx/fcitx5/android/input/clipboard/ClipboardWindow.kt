@@ -315,14 +315,22 @@ class ClipboardWindow(
     }
 
     private val ui by lazy {
+        val initialSpan = AppPrefs.getInstance().internal.clipboardColumnCount.getValue().coerceIn(1, 2)
         ClipboardUi(context, theme).apply {
             recyclerView.apply {
-                layoutManager = StaggeredGridLayoutManager(2, StaggeredGridLayoutManager.VERTICAL)
+                layoutManager = StaggeredGridLayoutManager(initialSpan, StaggeredGridLayoutManager.VERTICAL)
                 itemAnimator = null
                 adapter = this@ClipboardWindow.adapter
             }
             setSelectedCategory(currentCategory)
             setOnCategorySelectedListener(::submitCategory)
+            columnToggleButton.setOnClickListener {
+                val pref = AppPrefs.getInstance().internal.clipboardColumnCount
+                val nextSpan = if (pref.getValue() == 1) 2 else 1
+                pref.setValue(nextSpan)
+                (recyclerView.layoutManager as? StaggeredGridLayoutManager)?.spanCount = nextSpan
+                recyclerView.invalidateItemDecorations()
+            }
             searchButton.setOnClickListener {
                 service.inputView?.openInputSearch(
                     org.fcitx.fcitx5.android.input.search.InputSearchOverlay.Mode.CLIPBOARD

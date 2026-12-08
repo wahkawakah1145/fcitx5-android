@@ -95,6 +95,10 @@ class ClipboardUi(override val ctx: Context, private val theme: Theme) : Ui {
         }, defaultLParams(matchParent, matchParent))
     }
 
+    val columnToggleButton = ToolButton(ctx, R.drawable.ic_baseline_list_alt_24, theme).apply {
+        contentDescription = ctx.getString(R.string.clipboard_toggle_columns)
+    }
+
     val searchButton = ToolButton(ctx, R.drawable.ic_baseline_search_24, theme).apply {
         contentDescription = ctx.getString(R.string.clipboard_search)
     }
@@ -104,6 +108,7 @@ class ClipboardUi(override val ctx: Context, private val theme: Theme) : Ui {
     }
 
     val extension = horizontalLayout {
+        add(columnToggleButton, lParams(dp(40), dp(40)))
         add(searchButton, lParams(dp(40), dp(40)))
         add(deleteAllButton, lParams(dp(40), dp(40)))
     }

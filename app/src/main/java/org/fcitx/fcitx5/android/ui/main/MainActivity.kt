@@ -144,6 +144,17 @@ class MainActivity : AppCompatActivity() {
             lastBackStackDepth = currentDepth
             dest.label?.let { viewModel.setToolbarTitle(it.toString()) }
             predictiveBackCallback.isEnabled = navController.previousBackStackEntry != null
+            // Always guarantee navHostContainer is visible & reset after destination switches
+            navHostContainer?.post {
+                navHostContainer?.apply {
+                    animate().cancel()
+                    translationX = 0f
+                    scaleX = 1f
+                    scaleY = 1f
+                    alpha = 1f
+                }
+                hidePreviousSnapshotUnderneath()
+            }
             if (dest.hasRoute<SettingsRoute.Theme>()) {
                 viewModel.disableToolbarShadow()
             } else {
@@ -199,14 +210,21 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val targetX = if (container.translationX < 0f) -container.width.toFloat() else container.width.toFloat()
-        previousSnapshotView?.animate()?.translationX(0f)?.setDuration(130L)?.start()
+        previousSnapshotView?.animate()?.translationX(0f)?.setDuration(120L)?.start()
         container.animate()
             .translationX(targetX)
-            .setDuration(130L)
+            .setDuration(120L)
             .withEndAction {
+                // Keep departing screen invisible while popping so it never flashes at x=0;
+                // previousSnapshotView seamlessly holds the underlying previous screen until
+                // the popped Fragment draws its first frame.
+                container.alpha = 0f
                 container.translationX = 0f
                 navController.navigateUp()
-                container.post { hidePreviousSnapshotUnderneath() }
+                container.post {
+                    container.alpha = 1f
+                    hidePreviousSnapshotUnderneath()
+                }
             }
             .start()
     }

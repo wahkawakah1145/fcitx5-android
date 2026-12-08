@@ -131,9 +131,23 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
             )
         }
 
+        // Always ensure QuickKeyboardSizeAction is available in Status Area
+        val extraEntries = mutableListOf<StatusAreaEntry>()
+        if (configurableEntries.none { (it as? StatusAreaEntry.ActionEntry)?.action?.id == "quick_keyboard_size" }) {
+            ButtonAction.fromId("quick_keyboard_size")?.let { quickSizeAction ->
+                extraEntries += StatusAreaEntry.ActionEntry(
+                    quickSizeAction,
+                    context.getString(quickSizeAction.defaultLabelRes),
+                    quickSizeAction.defaultIcon,
+                    active = false,
+                    longPressAction = StatusAreaEntry.ActionEntry.LongPressActionType.EnterAdjustingMode
+                )
+            }
+        }
+
         // Always add input_method_options at the end (fixed, not configurable)
         val inputMethodOptionsAction = ButtonAction.allActions.find { it.id == "input_method_options" }!!
-        val inputMethodOptionsEntry = StatusAreaEntry.ActionEntry(
+        extraEntries += StatusAreaEntry.ActionEntry(
             inputMethodOptionsAction,
             context.getString(inputMethodOptionsAction.defaultLabelRes),
             inputMethodOptionsAction.defaultIcon,
@@ -141,7 +155,7 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
             longPressAction = null
         )
 
-        return (configurableEntries + inputMethodOptionsEntry).toTypedArray()
+        return (configurableEntries + extraEntries).toTypedArray()
     }
 
     private fun renderEntries(actions: Array<Action>) {

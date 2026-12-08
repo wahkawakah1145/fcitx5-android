@@ -5,7 +5,9 @@
 package org.fcitx.fcitx5.android.input.clipboard
 
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.ViewGroup
+import kotlin.math.abs
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.flexbox.FlexboxLayoutManager
 import org.fcitx.fcitx5.android.data.theme.Theme
@@ -29,6 +31,9 @@ class TokenizedClipboardAdapter(
     private var lastDragIndex = RecyclerView.NO_POSITION
     private var dragStartIndex = RecyclerView.NO_POSITION
     private var dragActivePointerId = MotionEvent.INVALID_POINTER_ID
+    private var downX = 0f
+    private var downY = 0f
+    private var downTokenIndex = RecyclerView.NO_POSITION
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
         return ViewHolder(TokenizedClipboardTokenUi(parent.context, theme)).apply {
@@ -164,13 +169,30 @@ class TokenizedClipboardAdapter(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 dragActivePointerId = event.getPointerId(0)
+                downX = event.x
+                downY = event.y
+                val child = rv.findChildViewUnder(downX, downY)
+                downTokenIndex = if (child != null) rv.getChildAdapterPosition(child) else RecyclerView.NO_POSITION
                 return false
             }
             MotionEvent.ACTION_MOVE -> {
-                if (!dragSelecting) return false
                 val pointerIndex = event.findPointerIndex(dragActivePointerId)
                 if (pointerIndex < 0) return false
-                val view = rv.findChildViewUnder(event.getX(pointerIndex), event.getY(pointerIndex)) ?: return true
+                val curX = event.getX(pointerIndex)
+                val curY = event.getY(pointerIndex)
+                if (!dragSelecting) {
+                    val touchSlop = ViewConfiguration.get(rv.context).scaledTouchSlop
+                    val dx = abs(curX - downX)
+                    val dy = abs(curY - downY)
+                    // Start swipe-selection directly on horizontal drag across tokens
+                    if (downTokenIndex != RecyclerView.NO_POSITION && dx > touchSlop && dx > dy * 1.2f) {
+                        rv.parent?.requestDisallowInterceptTouchEvent(true)
+                        beginDragSelection(downTokenIndex)
+                    } else {
+                        return false
+                    }
+                }
+                val view = rv.findChildViewUnder(curX, curY) ?: return true
                 val index = rv.getChildAdapterPosition(view)
                 if (index != RecyclerView.NO_POSITION) {
                     updateDragSelection(index)
@@ -178,6 +200,7 @@ class TokenizedClipboardAdapter(
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                downTokenIndex = RecyclerView.NO_POSITION
                 dragActivePointerId = MotionEvent.INVALID_POINTER_ID
                 if (dragSelecting) {
                     endDragSelection()

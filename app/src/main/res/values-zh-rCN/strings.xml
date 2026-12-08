@@ -500,6 +500,10 @@
     <string name="clipboard_search">搜索剪贴板</string>
     <string name="clipboard_search_hint">输入关键词搜索剪贴板记录…</string>
     <string name="clipboard_search_clear">清除筛选</string>
+    <string name="clipboard_toggle_columns">切换单列/两列</string>
+    <string name="clipboard_tokenize">分词</string>
+    <string name="pin">置顶</string>
+    <string name="unpin">取消置顶</string>
     <string name="picker_search_title">搜索表情与符号</string>
     <string name="picker_search_hint">输入中英文关键词，如 beta、箭头、火…</string>
     <string name="picker_search_empty">未找到匹配的表情或符号</string>

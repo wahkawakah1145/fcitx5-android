@@ -46,6 +46,10 @@ val Project.buildVersionName
         runCmd("git describe --tags --long --always", Versions.baseVersionName)
     }
 
+val Project.buildVersionCode: Int
+    get() = epn("BUILD_VERSION_CODE", "buildVersionCode")?.toIntOrNull()
+        ?: Versions.calculateVersionCode()
+
 val Project.buildCommitHash
     get() = ep("BUILD_COMMIT_HASH", "buildCommitHash") {
         runCmd("git rev-parse HEAD", "N/A")
