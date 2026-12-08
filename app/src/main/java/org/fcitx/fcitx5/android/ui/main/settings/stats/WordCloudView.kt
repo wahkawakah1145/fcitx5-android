@@ -48,7 +48,7 @@ class WordCloudView @JvmOverloads constructor(
     }
 
     private val palette: IntArray by lazy {
-        val primary = MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary, 0xFF6750A4.toInt())
+        val primary = MaterialColors.getColor(this, androidx.appcompat.R.attr.colorPrimary, 0xFF6750A4.toInt())
         val secondary = MaterialColors.getColor(this, com.google.android.material.R.attr.colorSecondary, 0xFF625B71.toInt())
         val tertiary = MaterialColors.getColor(this, com.google.android.material.R.attr.colorTertiary, 0xFF7D5260.toInt())
         intArrayOf(

@@ -14,6 +14,8 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
@@ -22,7 +24,6 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.stats.TypingStatsManager
-import org.fcitx.fcitx5.android.utils.applyNavBarInsetsBottomPadding
 import org.fcitx.fcitx5.android.utils.toast
 import splitties.dimensions.dp
 
@@ -43,7 +44,12 @@ class TypingStatsFragment : Fragment() {
         val ctx = requireContext()
         val scroll = ScrollView(ctx).apply {
             isFillViewport = true
-            applyNavBarInsetsBottomPadding()
+            clipToPadding = false
+            ViewCompat.setOnApplyWindowInsetsListener(this) { v, insets ->
+                val bottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+                v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, bottom)
+                insets
+            }
         }
 
         val root = LinearLayout(ctx).apply {
@@ -272,7 +278,7 @@ class TypingStatsFragment : Fragment() {
             setTextColor(
                 MaterialColors.getColor(
                     this,
-                    com.google.android.material.R.attr.colorPrimary,
+                    androidx.appcompat.R.attr.colorPrimary,
                     0xFF6750A4.toInt()
                 )
             )

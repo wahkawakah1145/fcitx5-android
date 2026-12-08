@@ -83,11 +83,23 @@ jobs:
 
       - name: 编译 arm64-v8a Release 主包
         if: ${{ inputs.build_type != 'debug' }}
-        run: ./gradlew :app:assembleRelease
+        run: |
+          for i in 1 2 3; do
+            ./gradlew :app:assembleRelease && break
+            [ "$i" -eq 3 ] && exit 1
+            echo "第 $i 次构建失败，15 秒后重试..."
+            sleep 15
+          done
 
       - name: 编译 arm64-v8a Debug 主包
         if: ${{ inputs.build_type == 'debug' }}
-        run: ./gradlew :app:assembleDebug
+        run: |
+          for i in 1 2 3; do
+            ./gradlew :app:assembleDebug && break
+            [ "$i" -eq 3 ] && exit 1
+            echo "第 $i 次构建失败，15 秒后重试..."
+            sleep 15
+          done
 
       - name: 上传主安装包产物
         uses: actions/upload-artifact@v4
@@ -136,11 +148,23 @@ jobs:
 
       - name: 编译 arm64-v8a Release 插件
         if: ${{ inputs.build_type != 'debug' }}
-        run: ./gradlew :assembleReleasePlugins
+        run: |
+          for i in 1 2 3; do
+            ./gradlew :assembleReleasePlugins && break
+            [ "$i" -eq 3 ] && exit 1
+            echo "第 $i 次构建失败，15 秒后重试..."
+            sleep 15
+          done
 
       - name: 编译 arm64-v8a Debug 插件
         if: ${{ inputs.build_type == 'debug' }}
-        run: ./gradlew :assembleDebugPlugins
+        run: |
+          for i in 1 2 3; do
+            ./gradlew :assembleDebugPlugins && break
+            [ "$i" -eq 3 ] && exit 1
+            echo "第 $i 次构建失败，15 秒后重试..."
+            sleep 15
+          done
 
       - name: 收集插件 APK
         shell: bash
