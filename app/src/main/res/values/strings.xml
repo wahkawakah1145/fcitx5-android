@@ -981,4 +981,5 @@
     <string name="voice_error_audio_construct">AudioRecord construct denied: %s</string>
     <string name="voice_error_audio_not_init">AudioRecord not initialized</string>
     <string name="voice_error_audio_start_failed">startRecording failed: %s</string>
+    <string name="unicode_pad_search_hint">Char or hex code (e.g. 4E2D)</string>
 </resources>

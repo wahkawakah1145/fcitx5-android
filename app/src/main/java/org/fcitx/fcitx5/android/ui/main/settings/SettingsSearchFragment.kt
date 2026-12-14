@@ -22,7 +22,11 @@ import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import android.content.Context
+import android.view.inputmethod.InputMethodManager
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceCategory
+import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardGroupFragment
 import org.fcitx.fcitx5.android.ui.main.settings.icon.IconThemeListActivity
 import org.fcitx.fcitx5.android.utils.navigateWithAnim
 import splitties.dimensions.dp
@@ -167,11 +171,32 @@ class SettingsSearchFragment : Fragment() {
                 val pref = runCatching { uiPref.createUi(ctx) }.getOrNull() ?: return@forEach
                 val title = pref.title?.toString()?.takeIf { it.isNotBlank() } ?: return@forEach
                 val summary = pref.summary?.toString().orEmpty()
+                val targetRoute: SettingsRoute
+                val displayCategory: String
+                if (category === prefs.keyboard) {
+                    val matchedGroup = KeyboardGroupFragment.KEYS_BY_GROUP.entries
+                        .firstOrNull { uiPref.key in it.value }?.key
+                    if (matchedGroup != null) {
+                        targetRoute = SettingsRoute.KeyboardGroup(matchedGroup)
+                        displayCategory = "$catTitle / ${getString(KeyboardGroupFragment.groupTitleRes(matchedGroup))}"
+                    } else {
+                        targetRoute = route
+                        displayCategory = catTitle
+                    }
+                } else {
+                    targetRoute = route
+                    displayCategory = catTitle
+                }
                 list += SearchEntry(
                     title = title,
-                    subtitle = if (summary.isNotBlank()) "$catTitle · $summary" else catTitle,
-                    keywords = "$title $summary $catTitle ${uiPref.key}".lowercase(Locale.ROOT),
-                    onClick = { navigateWithAnim(route) }
+                    subtitle = if (summary.isNotBlank()) "$displayCategory · $summary" else displayCategory,
+                    keywords = "$title $summary $displayCategory ${uiPref.key}".lowercase(Locale.ROOT),
+                    onClick = {
+                        val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                        view?.windowToken?.let { imm?.hideSoftInputFromWindow(it, 0) }
+                        PaddingPreferenceFragment.pendingScrollToKey = uiPref.key
+                        navigateWithAnim(targetRoute)
+                    }
                 )
             }
         }

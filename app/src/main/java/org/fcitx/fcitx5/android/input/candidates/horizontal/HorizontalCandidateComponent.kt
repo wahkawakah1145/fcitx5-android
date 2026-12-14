@@ -90,6 +90,7 @@ class HorizontalCandidateComponent :
     // Maps merged candidate index -> injected symbol/emoji text (e.g. "beta" -> "β")
     private val injectedSymbolByIndex = HashMap<Int, String>()
     private val fcitxIndexByMergedIndex = HashMap<Int, Int>()
+    private var realFcitxTotal: Int = -1
 
     override fun onInputPanelUpdate(data: FcitxEvent.InputPanelEvent.Data) {
         lastPreeditRaw = data.preedit.strings.joinToString("")
@@ -99,6 +100,7 @@ class HorizontalCandidateComponent :
         lastPreeditRaw = ""
         injectedSymbolByIndex.clear()
         fcitxIndexByMergedIndex.clear()
+        realFcitxTotal = -1
         // New input session should not inherit paged-candidate flow state from previous one.
         pagedCandidateFlowActive = false
         lastPagedEventUptimeMs = 0L
@@ -114,12 +116,25 @@ class HorizontalCandidateComponent :
 
     val expandedCandidateOffset = _expandedCandidateOffset.asSharedFlow()
 
+    private fun countRealCandidatesBefore(mergedEndExclusive: Int): Int {
+        if (injectedSymbolByIndex.isEmpty()) return mergedEndExclusive.coerceAtLeast(0)
+        var realCount = 0
+        for (i in 0 until mergedEndExclusive) {
+            if (!injectedSymbolByIndex.containsKey(i)) {
+                realCount++
+            }
+        }
+        return realCount
+    }
+
     private fun refreshExpanded(childCount: Int) {
-        val expandedOffset = (adapter.indexOffset + childCount).coerceAtLeast(0)
+        val mergedVisibleEnd = (adapter.indexOffset + childCount).coerceAtLeast(0)
+        val expandedOffset = countRealCandidatesBefore(mergedVisibleEnd)
         _expandedCandidateOffset.tryEmit(expandedOffset)
+        val effectiveTotal = realFcitxTotal
         bar.expandButtonStateMachine.push(
             ExpandedCandidatesUpdated,
-            ExpandedCandidatesEmpty to (adapter.total >= 0 && adapter.total <= expandedOffset)
+            ExpandedCandidatesEmpty to (effectiveTotal >= 0 && effectiveTotal <= expandedOffset)
         )
     }
 
@@ -200,14 +215,19 @@ class HorizontalCandidateComponent :
                         return@setOnClickListener
                     }
                     val realIdx = fcitxIndexByMergedIndex[idx] ?: idx
-                    val total = adapter.total
+                    val total = realFcitxTotal
                     if (realIdx < 0 || (total >= 0 && realIdx >= total)) {
                         return@setOnClickListener
                     }
                     fcitx.launchOnReady { it.select(realIdx) }
                 }
                 holder.itemView.setOnLongClickListener {
-                    inputView.showCandidateActionMenu(holder.idx, holder.candidate.text, holder.ui.root)
+                    val idx = holder.idx
+                    if (injectedSymbolByIndex.containsKey(idx)) {
+                        return@setOnLongClickListener false
+                    }
+                    val realIdx = fcitxIndexByMergedIndex[idx] ?: idx
+                    inputView.showCandidateActionMenu(realIdx, holder.candidate.text, holder.ui.root)
                     true
                 }
             }
@@ -363,14 +383,29 @@ class HorizontalCandidateComponent :
         updateCandidates(candidates, -1, effectiveActiveIndex)
     }
 
+    private fun containsCjk(text: String): Boolean {
+        for (ch in text) {
+            if (ch in '\u4E00'..'\u9FFF' || ch in '\u3400'..'\u4DBF') return true
+        }
+        return false
+    }
+
     private fun mergeInlineSymbolCandidates(
         candidates: Array<CandidateWord>,
         activeIndex: Int
     ): Pair<Array<CandidateWord>, Int> {
         injectedSymbolByIndex.clear()
         fcitxIndexByMergedIndex.clear()
-        val matched = EmojiSymbolSearchDict.matchInlineCandidates(lastPreeditRaw, limit = 4)
-        if (matched.isEmpty() || candidates.isEmpty()) {
+        if (candidates.isEmpty()) {
+            return candidates to activeIndex
+        }
+        val hasCjk = candidates.take(6).any { containsCjk(it.text) }
+        val matched = EmojiSymbolSearchDict.matchInlineCandidates(
+            rawPreedit = lastPreeditRaw,
+            limit = 2,
+            hasCjkCandidates = hasCjk
+        )
+        if (matched.isEmpty()) {
             candidates.indices.forEach { fcitxIndexByMergedIndex[it] = it }
             return candidates to activeIndex
         }
@@ -380,9 +415,11 @@ class HorizontalCandidateComponent :
             candidates.indices.forEach { fcitxIndexByMergedIndex[it] = it }
             return candidates to activeIndex
         }
-        // Place matched symbol/emoji right after the 1st candidate so typing "beta"
-        // immediately surfaces "β" in the visible candidate bar.
-        val insertAt = minOf(1, candidates.size)
+        // When real CJK candidates exist, never steal the top slots (1..4); place symbols
+        // after the top 4 real words (and expandedOffset excludes injected symbols so zero
+        // real candidates are ever skipped). For non-CJK symbol keywords (e.g. "beta"),
+        // place right after slot 1 so "β" is immediately visible.
+        val insertAt = if (hasCjk) minOf(4, candidates.size) else minOf(1, candidates.size)
         val merged = ArrayList<CandidateWord>(candidates.size + toInject.size)
         var newActiveIndex = activeIndex
         for (i in 0 until insertAt) {
@@ -408,7 +445,9 @@ class HorizontalCandidateComponent :
         total: Int,
         rawActiveIndex: Int,
     ) {
+        realFcitxTotal = total
         val (candidates, activeIndex) = mergeInlineSymbolCandidates(rawCandidates, rawActiveIndex)
+        val adjustedTotal = if (total >= 0) total + injectedSymbolByIndex.size else -1
         val maxSpanCount = maxSpanCountPref.getValue()
         when (fillStyle) {
             NeverFillWidth -> {
@@ -429,9 +468,9 @@ class HorizontalCandidateComponent :
                 secondLayoutPassNeeded = false
             }
         }
-        adapter.updateCandidates(candidates, total, activeIndex, 0)
+        adapter.updateCandidates(candidates, adjustedTotal, activeIndex, 0)
         view.post {
-            ensureActiveCandidateVisible(candidates, total, activeIndex)
+            ensureActiveCandidateVisible(candidates, adjustedTotal, activeIndex)
         }
         // not sure why empty candidates won't trigger `FlexboxLayoutManager#onLayoutCompleted()`
         if (candidates.isEmpty()) {

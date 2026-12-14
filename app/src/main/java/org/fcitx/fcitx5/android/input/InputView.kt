@@ -7,6 +7,7 @@ package org.fcitx.fcitx5.android.input
 
 import androidx.lifecycle.lifecycleScope
 
+
 import android.annotation.SuppressLint
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -82,6 +83,7 @@ import org.fcitx.fcitx5.android.input.popup.PopupComponent
 import org.fcitx.fcitx5.android.input.font.FontProviders
 import org.fcitx.fcitx5.android.input.preedit.PreeditComponent
 import org.fcitx.fcitx5.android.input.search.InputSearchOverlay
+import org.fcitx.fcitx5.android.input.search.UnicodePadOverlay
 import org.fcitx.fcitx5.android.input.status.ButtonsAdjustingWindow
 import org.fcitx.fcitx5.android.input.status.StatusAreaWindow
 import android.view.MotionEvent
@@ -1491,22 +1493,47 @@ class InputView(
         )
     }
 
+    private val unicodePadOverlay: UnicodePadOverlay by lazy {
+        UnicodePadOverlay(
+            ctx = context,
+            theme = theme,
+            onCommitText = { text ->
+                service.commitTextDirect(text)
+            },
+            onDismissed = {
+                requestLayout()
+            }
+        )
+    }
+
     internal fun openInputSearch(mode: InputSearchOverlay.Mode) {
+        unicodePadOverlay.hide()
         windowManager.attachWindow(KeyboardWindow)
         inputSearchOverlay.show(mode)
         inputSearchOverlay.view.bringToFront()
         requestLayout()
     }
 
+    internal fun openUnicodePad() {
+        inputSearchOverlay.hide()
+        windowManager.attachWindow(KeyboardWindow)
+        unicodePadOverlay.show()
+        unicodePadOverlay.view.bringToFront()
+        requestLayout()
+    }
+
     internal fun dismissInputSearch() {
         inputSearchOverlay.hide()
+        unicodePadOverlay.hide()
     }
 
     internal fun onSearchCommitText(text: String): Boolean {
+        if (unicodePadOverlay.onKeyboardCommit(text)) return true
         return inputSearchOverlay.onKeyboardCommit(text)
     }
 
     internal fun onSearchBackspace(): Boolean {
+        if (unicodePadOverlay.onKeyboardBackspace()) return true
         return inputSearchOverlay.onKeyboardBackspace()
     }
 
@@ -2533,6 +2560,19 @@ class InputView(
                 outRegion.op(searchRect, Region.Op.UNION)
             }
         }
+        if (unicodePadOverlay.isActive && unicodePadOverlay.view.visibility == View.VISIBLE) {
+            val loc = IntArray(2)
+            unicodePadOverlay.view.getLocationInWindow(loc)
+            val padRect = Rect(
+                loc[0],
+                loc[1],
+                loc[0] + unicodePadOverlay.view.width,
+                loc[1] + unicodePadOverlay.view.height
+            )
+            if (!padRect.isEmpty) {
+                outRegion.op(padRect, Region.Op.UNION)
+            }
+        }
     }
 
     private fun auxBarContentWidth(): Int {
@@ -2691,6 +2731,19 @@ class InputView(
             )
             if (!searchRect.isEmpty) {
                 outRegion.op(searchRect, Region.Op.UNION)
+            }
+        }
+        if (unicodePadOverlay.isActive && unicodePadOverlay.view.visibility == View.VISIBLE) {
+            val loc = IntArray(2)
+            unicodePadOverlay.view.getLocationInWindow(loc)
+            val padRect = Rect(
+                loc[0],
+                loc[1],
+                loc[0] + unicodePadOverlay.view.width,
+                loc[1] + unicodePadOverlay.view.height
+            )
+            if (!padRect.isEmpty) {
+                outRegion.op(padRect, Region.Op.UNION)
             }
         }
     }
@@ -3005,6 +3058,11 @@ class InputView(
             centerHorizontally()
         })
         add(inputSearchOverlay.view, lParams(0, wrapContent) {
+            startToStart = keyboardView.id
+            endToEnd = keyboardView.id
+            bottomToTop = keyboardView.id
+        })
+        add(unicodePadOverlay.view, lParams(0, wrapContent) {
             startToStart = keyboardView.id
             endToEnd = keyboardView.id
             bottomToTop = keyboardView.id

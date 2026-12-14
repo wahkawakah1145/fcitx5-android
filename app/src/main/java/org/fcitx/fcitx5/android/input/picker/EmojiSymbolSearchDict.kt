@@ -205,24 +205,35 @@ object EmojiSymbolSearchDict {
         return result.toList()
     }
 
+    // Short 2-letter queries that collide with everyday Chinese Pinyin syllables.
+    private val ambiguousPinyinShortKeys = setOf(
+        "ai", "an", "ao", "ba", "bi", "bo", "bu", "ca", "ce", "ci", "cu",
+        "da", "de", "di", "du", "en", "er", "fa", "fo", "fu", "ga", "ge",
+        "gu", "ha", "he", "hu", "ji", "ju", "ka", "ke", "ku", "la", "le",
+        "li", "lo", "lu", "lv", "ma", "me", "mi", "mo", "mu", "na", "ne",
+        "ni", "nu", "nv", "ou", "pa", "pi", "po", "pu", "qi", "qu", "re",
+        "ri", "ru", "sa", "se", "si", "su", "ta", "te", "ti", "tu", "wa",
+        "wo", "wu", "xi", "xu", "ya", "ye", "yi", "yo", "yu", "za", "ze",
+        "zi", "zu", "in", "no", "up", "ok"
+    )
+
     /**
      * Fast inline candidate matching while typing (e.g. "beta" -> ["β", "Β"]).
-     * Uses exact match for short queries (len >= 2) and prefix match for len >= 3
-     * to avoid noisy false positives on single letters.
+     * Uses exact keyword matching only so partial Pinyin never gets flooded by
+     * prefix-matched symbols/emojis. When [hasCjkCandidates] is true, ambiguous
+     * 2-letter Pinyin syllables are skipped so Chinese words are never crowded out.
      */
-    fun matchInlineCandidates(rawPreedit: String, limit: Int = 5): List<String> {
+    fun matchInlineCandidates(
+        rawPreedit: String,
+        limit: Int = 2,
+        hasCjkCandidates: Boolean = false
+    ): List<String> {
         val q = rawPreedit.trim().replace(" ", "").replace("'", "").lowercase(Locale.ROOT)
         if (q.length < 2 || q.length > 24) return emptyList()
-        val result = LinkedHashSet<String>()
-        exactIndex[q]?.let { result.addAll(it) }
-        if (result.size < limit && q.length >= 3) {
-            for ((kw, syms) in exactIndex) {
-                if (kw.startsWith(q)) {
-                    result.addAll(syms)
-                    if (result.size >= limit) break
-                }
-            }
+        if (hasCjkCandidates && q.length <= 2 && q in ambiguousPinyinShortKeys) {
+            return emptyList()
         }
-        return result.take(limit)
+        val hits = exactIndex[q] ?: return emptyList()
+        return hits.take(limit)
     }
 }
