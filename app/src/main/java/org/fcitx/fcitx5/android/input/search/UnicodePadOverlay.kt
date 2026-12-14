@@ -47,7 +47,7 @@ class UnicodePadOverlay(
     }
 
     companion object {
-        private val HEX_QUERY_REGEX = Regex("^(?:[uU]\+|0[xX])?([0-9a-fA-F]{2,6})$")
+        private val HEX_QUERY_REGEX = Regex("^(?:[uU]\\+|0[xX])?([0-9a-fA-F]{2,6})$")
 
         val COMMON_BLOCKS: List<UnicodeBlockRange> = listOf(
             UnicodeBlockRange("U+4E00 中日韩汉字", 0x4E00, 0x9FFF),
